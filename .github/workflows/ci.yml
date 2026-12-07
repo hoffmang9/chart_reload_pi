@@ -1,0 +1,129 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # OpenCPN for Windows (msvc-wx32) is built with this wxWidgets release.
+  WX_VERSION: 3.2.9
+  # OpenCPN/opencpn-libs commit providing api-18/msvc-wx32/opencpn.lib.
+  OPENCPN_LIBS_COMMIT: 8544820e9ea678877437f800ff9b5607752af276
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: clang-format
+        run: >-
+          pipx run --spec clang-format==19.1.7 clang-format
+          --dry-run --Werror src/*.cpp src/*.h tests/*.cpp
+      - name: shellcheck
+        run: shellcheck scripts/*.sh
+
+  # Plugin catalog targets debian-x86_64 and debian-arm64.
+  linux:
+    name: debian-${{ matrix.debian }} ${{ matrix.arch }}
+    runs-on: ${{ matrix.runner }}
+    container: debian:${{ matrix.debian }}
+    strategy:
+      fail-fast: false
+      matrix:
+        debian: ['12', '13']
+        arch: [x86_64, arm64]
+        include:
+          - arch: x86_64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install dependencies
+        run: |
+          apt-get update -qq
+          apt-get install -qq -y --no-install-recommends \
+            cmake g++ make libwxgtk3.2-dev
+      - name: Build
+        run: |
+          cmake -S . -B build -DWARNINGS_AS_ERRORS=ON
+          cmake --build build --parallel
+      - name: Test
+        run: ctest --test-dir build --output-on-failure
+      - name: Check plugin exports
+        run: |
+          nm -D --defined-only build/libchart_reload_pi.so > exports
+          grep -w create_pi exports && grep -w destroy_pi exports
+
+  # Plugin catalog target darwin-wx32 (arm64 and x86_64 in one file).
+  macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        with:
+          path: build/deps
+          key: macos-deps-${{ hashFiles('scripts/build-macos.sh') }}
+      - name: Build
+        run: scripts/build-macos.sh -DWARNINGS_AS_ERRORS=ON
+      - name: Test
+        run: ctest --test-dir build --output-on-failure
+      - name: Check plugin
+        run: |
+          plugin=build/libchart_reload_pi.dylib
+          lipo -archs "$plugin" | tee archs
+          grep -w arm64 archs && grep -w x86_64 archs
+          nm -gU "$plugin" > exports
+          grep -w _create_pi exports && grep -w _destroy_pi exports
+          # wxWidgets must come from OpenCPN.app, not the build machine.
+          otool -L "$plugin"
+          ! otool -L "$plugin" | grep -q /usr/local/
+          codesign --verify --strict "$plugin"
+
+  # Plugin catalog target msvc-wx32: OpenCPN for Windows is 32-bit.
+  windows:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        id: wx
+        with:
+          path: wx
+          key: wx-${{ env.WX_VERSION }}-vc14x-x86
+      - name: Download wxWidgets
+        if: steps.wx.outputs.cache-hit != 'true'
+        run: |
+          base=https://github.com/wxWidgets/wxWidgets/releases/download/v$WX_VERSION
+          for archive in wxWidgets-$WX_VERSION-headers.7z \
+                         wxMSW-${WX_VERSION}_vc14x_Dev.7z; do
+            curl -sSfLO "$base/$archive"
+            7z x -y -owx "$archive" > /dev/null
+          done
+      - name: Download OpenCPN's import library
+        run: |
+          curl -sSfLO "https://raw.githubusercontent.com/OpenCPN/opencpn-libs/$OPENCPN_LIBS_COMMIT/api-18/msvc-wx32/opencpn.lib"
+      - name: Build
+        run: |
+          wx=$(cygpath -m "$PWD/wx")
+          cmake -S . -B build -A Win32 -DWARNINGS_AS_ERRORS=ON \
+            -DwxWidgets_ROOT_DIR="$wx" -DwxWidgets_LIB_DIR="$wx/lib/vc14x_dll" \
+            -DOPENCPN_LIB="$(cygpath -m "$PWD/opencpn.lib")"
+          cmake --build build --config Release --parallel
+      - name: Test
+        run: ctest --test-dir build -C Release --output-on-failure
+      - name: Check plugin exports
+        run: |
+          llvm-readobj --coff-exports build/Release/chart_reload_pi.dll > exports
+          grep -w create_pi exports && grep -w destroy_pi exports

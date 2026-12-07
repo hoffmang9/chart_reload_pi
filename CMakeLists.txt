@@ -11,15 +11,45 @@ endif()
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
-if(NOT CMAKE_BUILD_TYPE)
+set(CMAKE_CXX_EXTENSIONS OFF)
+if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
   set(CMAKE_BUILD_TYPE Release)
+endif()
+
+option(WARNINGS_AS_ERRORS "Treat compiler warnings as errors" OFF)
+if(MSVC)
+  add_compile_options(/W4 /utf-8)
+  if(WARNINGS_AS_ERRORS)
+    add_compile_options(/WX)
+  endif()
+else()
+  add_compile_options(-Wall -Wextra)
+  if(WARNINGS_AS_ERRORS)
+    add_compile_options(-Werror)
+  endif()
 endif()
 
 configure_file(src/version.h.in version.h @ONLY)
 
+# The plugin's logic and its side of the request protocol: plain C++, no
+# wxWidgets or OpenCPN, so the tests build and run anywhere.
+add_library(chart_reload_core STATIC src/reload_logic.cpp
+                                     src/request_folder.cpp)
+target_include_directories(chart_reload_core PUBLIC src)
+set_target_properties(chart_reload_core PROPERTIES
+  POSITION_INDEPENDENT_CODE ON CXX_VISIBILITY_PRESET hidden)
+
+enable_testing()
+add_executable(chart_reload_test tests/chart_reload_test.cpp)
+target_link_libraries(chart_reload_test PRIVATE chart_reload_core)
+add_test(NAME chart_reload_test COMMAND chart_reload_test)
+
 add_library(chart_reload_pi MODULE src/chart_reload_pi.cpp)
-target_include_directories(chart_reload_pi PRIVATE
-  ${CMAKE_CURRENT_BINARY_DIR} ${CMAKE_CURRENT_SOURCE_DIR}/api)
+target_include_directories(chart_reload_pi PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
+# OpenCPN's plugin API header, as released: not ours to warn about.
+target_include_directories(chart_reload_pi SYSTEM PRIVATE
+  ${CMAKE_CURRENT_SOURCE_DIR}/api)
+target_link_libraries(chart_reload_pi PRIVATE chart_reload_core)
 set_target_properties(chart_reload_pi PROPERTIES
   PREFIX "lib" CXX_VISIBILITY_PRESET hidden)
 
@@ -59,4 +89,17 @@ else()
   find_package(wxWidgets 3.2 REQUIRED COMPONENTS core base)
   include(${wxWidgets_USE_FILE})
   target_link_libraries(chart_reload_pi PRIVATE ${wxWidgets_LIBRARIES})
+endif()
+
+if(WIN32)
+  # OpenCPN for Windows is 32-bit; plugins link its API through an import
+  # library, api-18/msvc-wx32/opencpn.lib in OpenCPN/opencpn-libs.
+  set(OPENCPN_LIB "" CACHE FILEPATH "OpenCPN's opencpn.lib import library")
+  if(NOT EXISTS "${OPENCPN_LIB}")
+    message(FATAL_ERROR "Set OPENCPN_LIB to OpenCPN's opencpn.lib")
+  endif()
+  target_link_libraries(chart_reload_pi PRIVATE "${OPENCPN_LIB}")
+  target_compile_definitions(chart_reload_pi PRIVATE UNICODE _UNICODE)
+  # OpenCPN loads chart_reload_pi.dll; elsewhere, libchart_reload_pi.*
+  set_target_properties(chart_reload_pi PROPERTIES PREFIX "")
 endif()

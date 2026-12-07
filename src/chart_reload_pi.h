@@ -11,10 +11,14 @@
 #ifndef CHART_RELOAD_PI_H
 #define CHART_RELOAD_PI_H
 
-#include <wx/wx.h>
 #include <wx/timer.h>
+#include <wx/wx.h>
+
+#include <memory>
 
 #include "ocpn_plugin.h"
+#include "reload_logic.h"
+#include "request_folder.h"
 
 /**
  * Answers chart reload requests (see PROTOCOL.md) by starting an in-place
@@ -47,37 +51,27 @@ public:
 
 private:
   void OnTick(wxTimerEvent& event);
-  void HandleRequests(wxLongLong now);
-  void StartUpdate(wxLongLong now);
-  void WatchFrameTimer(wxLongLong now);
-  bool CanRestartFrameTimer() const;
+  void HandleRequests(chart_reload::Millis now);
+  void StartUpdate(chart_reload::Millis now);
+  void WatchFrameTimer(chart_reload::Millis now);
   void RestartFrameTimer();
-  void WriteAlive();
-  void RemoveAlive();
-  void RemoveOldFiles(wxLongLong now);
-  wxArrayString PendingRequests() const;
-  void Answer(const wxArrayString& requests, const wxString& result);
 
-  wxString m_dir;           // <OpenCPN data dir>/chart_reload
-  wxString m_requests_dir;  // m_dir/requests
+  std::unique_ptr<chart_reload::RequestFolder> m_folder;
   wxTimer m_tick;
   wxBitmap m_bitmap;
+
+  chart_reload::Scheduler m_scheduler;
+  chart_reload::FrameTimerWatch m_watch;
+  chart_reload::Millis m_last_cleanup = 0;
 
   int m_ocpn_major = 0;  // OpenCPN version, from the "OpenCPN Config" message
   int m_ocpn_minor = 0;
 
-  wxLongLong m_last_fix = 0;        // last position fix OpenCPN sent us
-  wxLongLong m_last_restart = 0;    // last RestartFrameTimer()
-  wxLongLong m_update_started = 0;  // last update we started, 0 if none
-  wxLongLong m_watch_until = 0;     // watch the frame timer until then
-  wxLongLong m_last_cleanup = 0;
-  bool m_rerun = false;             // queued requests need another update
-  int m_restarts = 0;               // frame timer restarts since the update
-  bool m_restarting = false;        // inside RestartFrameTimer()
-  int m_fixes_while_restarting = 0; // fixes sent during RestartFrameTimer()
-  bool m_fix_logged = false;        // logged the first position fix
-  bool m_waiting_logged = false;    // logged that the settings dialog is open
-  bool m_untested_logged = false;   // logged an untested OpenCPN version
+  bool m_restarting = false;         // inside RestartFrameTimer()
+  int m_fixes_while_restarting = 0;  // fixes sent during RestartFrameTimer()
+  bool m_fix_logged = false;         // logged the first position fix
+  bool m_waiting_logged = false;     // logged that the settings dialog is open
+  bool m_untested_logged = false;    // logged an untested OpenCPN version
 };
 
 #endif

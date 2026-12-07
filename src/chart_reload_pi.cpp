@@ -11,48 +11,42 @@
 #include "chart_reload_pi.h"
 
 #include <wx/dcmemory.h>
-#include <wx/dir.h>
-#include <wx/ffile.h>
-#include <wx/filename.h>
-#include <wx/regex.h>
 #include <wx/utils.h>
 
 #include "version.h"
+
+using chart_reload::Action;
+using chart_reload::Millis;
+using chart_reload::TimerState;
 
 namespace {
 
 // How often the plugin looks for requests and checks the frame timer.
 constexpr int kTickMs = 1000;
-// An update started this recently may not have seen new files: answer
-// "queued" and run another one when the window has passed.
-constexpr long kRerunWindowMs = 5 * 60 * 1000;
-// After an update, how long to make sure OpenCPN's main timer keeps running.
-constexpr long kWatchMs = 30 * 60 * 1000;
-// No position fix for this long means the main timer has stopped.
-constexpr long kStoppedMs = 3000;
 // Results and stray temporary files older than this are deleted.
-constexpr long kMaxResultAgeMs = 24L * 60 * 60 * 1000;
-constexpr long kCleanupEveryMs = 60L * 60 * 1000;
+constexpr std::chrono::hours kMaxResultAge(24);
+constexpr Millis kCleanupEveryMs = 60L * 60 * 1000;
 
 // OpenCPN's 1 Hz frame timer, FRAME_TIMER_1 in model/include/model/idents.h:
 // wxID_HIGHEST + 3 in every release from 5.8 through 5.14.
 constexpr int kFrameTimer1Id = wxID_HIGHEST + 3;
 
-wxLongLong Now() { return wxGetUTCTimeMillis(); }
+Millis Now() { return wxGetUTCTimeMillis().GetValue(); }
 
-wxString Join(const wxString& dir, const wxString& name) {
-  return dir + wxFileName::GetPathSeparator() + name;
+chart_reload::fs::path ToPath(const wxString& path) {
+#ifdef _WIN32
+  return chart_reload::fs::path(path.ToStdWstring());
+#else
+  return chart_reload::fs::path(path.ToStdString(wxConvUTF8));
+#endif
 }
 
-// Write `text` to `path` through a temporary file in the same folder, so a
-// reader never sees a partial file.
-bool WriteAtomically(const wxString& path, const wxString& text) {
-  wxString tmp = path + ".tmp";
-  {
-    wxFFile file(tmp, "w");
-    if (!file.IsOpened() || !file.Write(text)) return false;
-  }
-  return wxRenameFile(tmp, path, true);
+wxString FromPath(const chart_reload::fs::path& path) {
+#ifdef _WIN32
+  return wxString(path.wstring());
+#else
+  return wxString(path.string().c_str(), wxConvUTF8);
+#endif
 }
 
 void Log(const wxString& message) {
@@ -72,13 +66,13 @@ ChartReloadPi::ChartReloadPi(void* ppimgr) : opencpn_plugin_118(ppimgr) {}
 ChartReloadPi::~ChartReloadPi() = default;
 
 int ChartReloadPi::Init() {
-  m_dir = Join(*GetpPrivateApplicationDataLocation(), "chart_reload");
-  m_requests_dir = Join(m_dir, "requests");
-  if (!wxFileName::Mkdir(m_requests_dir, wxS_DIR_DEFAULT,
-                         wxPATH_MKDIR_FULL)) {
-    Log("cannot create " + m_requests_dir);
+  m_folder = std::make_unique<chart_reload::RequestFolder>(
+      ToPath(*GetpPrivateApplicationDataLocation()) / "chart_reload");
+  wxString requests = FromPath(m_folder->requests_dir());
+  if (!m_folder->Create()) Log("cannot create " + requests);
+  if (!m_folder->WriteAlive(wxGetProcessId(), PLUGIN_VERSION_STRING)) {
+    Log("cannot write " + FromPath(m_folder->dir() / "alive"));
   }
-  WriteAlive();
 
   m_bitmap = wxBitmap(32, 32);
   {
@@ -93,7 +87,7 @@ int ChartReloadPi::Init() {
   m_tick.SetOwner(this);
   Bind(wxEVT_TIMER, &ChartReloadPi::OnTick, this, m_tick.GetId());
   m_tick.Start(kTickMs, wxTIMER_CONTINUOUS);
-  Log("watching " + m_requests_dir);
+  Log("watching " + requests);
 
   return WANTS_NMEA_EVENTS | WANTS_PLUGIN_MESSAGING;
 }
@@ -101,7 +95,7 @@ int ChartReloadPi::Init() {
 bool ChartReloadPi::DeInit() {
   m_tick.Stop();
   Unbind(wxEVT_TIMER, &ChartReloadPi::OnTick, this, m_tick.GetId());
-  RemoveAlive();
+  if (m_folder) m_folder->RemoveAlive(wxGetProcessId());
   return true;
 }
 
@@ -135,7 +129,7 @@ void ChartReloadPi::SetPositionFixEx(PlugIn_Position_Fix_Ex&) {
     ++m_fixes_while_restarting;
     return;
   }
-  m_last_fix = Now();
+  m_watch.Fix(Now());
   if (!m_fix_logged) {
     Log("receiving position fixes from OpenCPN's main timer");
     m_fix_logged = true;
@@ -145,46 +139,26 @@ void ChartReloadPi::SetPositionFixEx(PlugIn_Position_Fix_Ex&) {
 void ChartReloadPi::SetPluginMessage(wxString& message_id,
                                      wxString& message_body) {
   if (message_id != "OpenCPN Config") return;
-  wxRegEx major("\"OpenCPN Version Major\"[[:space:]]*:[[:space:]]*([0-9]+)");
-  wxRegEx minor("\"OpenCPN Version Minor\"[[:space:]]*:[[:space:]]*([0-9]+)");
-  long value = 0;
-  if (major.Matches(message_body) && major.GetMatch(message_body, 1).ToLong(&value))
-    m_ocpn_major = static_cast<int>(value);
-  if (minor.Matches(message_body) && minor.GetMatch(message_body, 1).ToLong(&value))
-    m_ocpn_minor = static_cast<int>(value);
+  chart_reload::ParseOpenCpnVersion(message_body.ToStdString(wxConvUTF8),
+                                    &m_ocpn_major, &m_ocpn_minor);
 }
 
 void ChartReloadPi::OnTick(wxTimerEvent&) {
-  wxLongLong now = Now();
+  Millis now = Now();
   WatchFrameTimer(now);
   HandleRequests(now);
   if (now - m_last_cleanup > kCleanupEveryMs) {
-    RemoveOldFiles(now);
+    m_folder->RemoveOldFiles(kMaxResultAge);
     m_last_cleanup = now;
   }
 }
 
-wxArrayString ChartReloadPi::PendingRequests() const {
-  wxArrayString requests;
-  if (!wxDir::Exists(m_requests_dir)) return requests;
-  wxDir::GetAllFiles(m_requests_dir, &requests, "*.request", wxDIR_FILES);
-  // wx matches "*.request" against "x.request.tmp" on some platforms.
-  for (size_t i = requests.size(); i-- > 0;) {
-    if (!requests[i].EndsWith(".request")) requests.RemoveAt(i);
-  }
-  return requests;
-}
-
-void ChartReloadPi::HandleRequests(wxLongLong now) {
-  wxArrayString requests = PendingRequests();
-  bool rerun_due =
-      m_rerun && now - m_update_started >= kRerunWindowMs;
-  if (requests.empty() && !rerun_due) return;
-
-  // The update would conflict with the settings dialog, which has its own
-  // copy of the chart folders. Leave the requests until it is closed.
+void ChartReloadPi::HandleRequests(Millis now) {
+  std::vector<chart_reload::fs::path> requests = m_folder->Pending();
   wxDialog* options = GetActiveOptionsDialog();
-  if (options && options->IsShown()) {
+  bool settings_open = options && options->IsShown();
+  Action action = m_scheduler.Decide(now, !requests.empty(), settings_open);
+  if (action == Action::kWaitForSettings) {
     if (!m_waiting_logged) {
       Log("chart reload requested; waiting for the settings dialog to close");
       m_waiting_logged = true;
@@ -192,63 +166,49 @@ void ChartReloadPi::HandleRequests(wxLongLong now) {
     return;
   }
   m_waiting_logged = false;
+  if (action == Action::kNothing) return;
 
-  if (m_update_started != 0 && now - m_update_started < kRerunWindowMs) {
-    if (!requests.empty()) {
-      Answer(requests, "status=queued\n");
-      m_rerun = true;
-    }
-    return;
-  }
-
-  StartUpdate(now);
-  if (!requests.empty()) {
-    Answer(requests, "status=started\n");
+  if (action == Action::kStart) StartUpdate(now);
+  if (action == Action::kQueue) m_scheduler.Queued();
+  if (!requests.empty() &&
+      !m_folder->Answer(requests, action == Action::kStart
+                                      ? "status=started\n"
+                                      : "status=queued\n")) {
+    Log("cannot write results in " + FromPath(m_folder->requests_dir()));
   }
 }
 
-void ChartReloadPi::StartUpdate(wxLongLong now) {
+void ChartReloadPi::StartUpdate(Millis now) {
   wxArrayString dirs = GetChartDBDirArrayString();
-  Log(wxString::Format("updating the chart database (%zu chart folders)",
-                       dirs.size()));
-  m_update_started = now;
-  m_watch_until = now + kWatchMs;
-  m_rerun = false;
-  m_restarts = 0;
+  Log(wxString::Format("updating the chart database (%d chart folders)",
+                       static_cast<int>(dirs.size())));
+  m_scheduler.Started(now);
+  m_watch.UpdateStarted(now);
   // Every folder must be passed: the list replaces OpenCPN's chart folders.
   UpdateChartDBInplace(dirs, false, false);
 }
 
-void ChartReloadPi::Answer(const wxArrayString& requests,
-                           const wxString& result) {
-  for (const wxString& request : requests) {
-    wxString path = request.BeforeLast('.') + ".result";
-    if (!WriteAtomically(path, result)) {
-      Log("cannot write " + path);
-    }
-    wxRemoveFile(request);
-  }
-}
-
 // OpenCPN 5.14 stops the frame's 1 Hz and 10 Hz timers when a plugin calls
 // UpdateChartDBInplace() and never starts them again (OpenCPN issue #5518):
-// own ship, AIS, tracks and anchor watch freeze. The 1 Hz timer's handler restarts both timers each time it
-// runs, so when position fixes stop after an update, run that handler once
-// by sending it a timer event.
-void ChartReloadPi::WatchFrameTimer(wxLongLong now) {
-  if (m_update_started == 0 || now > m_watch_until) return;
-  // Each restart starts OpenCPN's timer over, so give it time to fire
-  // before restarting it again.
-  wxLongLong last_sign = m_last_fix > m_last_restart ? m_last_fix : m_last_restart;
-  if (now - last_sign < kStoppedMs) {
-    if (m_restarts > 0 && m_last_fix > m_last_restart) {
-      Log(wxString::Format("OpenCPN's main timer is running again (%d restart%s)",
-                           m_restarts, m_restarts == 1 ? "" : "s"));
-      m_restarts = 0;
+// own ship, AIS, tracks and anchor watch freeze. The 1 Hz timer's handler
+// restarts both timers each time it runs, so when position fixes stop after
+// an update, run that handler once by sending it a timer event.
+void ChartReloadPi::WatchFrameTimer(Millis now) {
+  switch (m_watch.Check(now)) {
+    case TimerState::kNotWatching:
+    case TimerState::kRunning:
+      return;
+    case TimerState::kRunningAgain: {
+      int restarts = m_watch.recovered_after();
+      Log(wxString::Format(
+          "OpenCPN's main timer is running again (%d restart%s)", restarts,
+          restarts == 1 ? "" : "s"));
+      return;
     }
-    return;
+    case TimerState::kStopped:
+      break;
   }
-  if (!CanRestartFrameTimer()) {
+  if (!chart_reload::CanRestartFrameTimer(m_ocpn_major, m_ocpn_minor)) {
     if (!m_untested_logged) {
       Log(wxString::Format(
           "OpenCPN's main timer seems stopped, but restarting it is only "
@@ -258,14 +218,10 @@ void ChartReloadPi::WatchFrameTimer(wxLongLong now) {
     }
     return;
   }
-  if (m_restarts == 0) Log("OpenCPN's main timer stopped; restarting it");
+  if (m_watch.restarts() == 0)
+    Log("OpenCPN's main timer stopped; restarting it");
   RestartFrameTimer();
-  m_last_restart = now;
-  ++m_restarts;
-}
-
-bool ChartReloadPi::CanRestartFrameTimer() const {
-  return m_ocpn_major == 5 && m_ocpn_minor >= 8 && m_ocpn_minor <= 14;
+  m_watch.Restarted(now);
 }
 
 void ChartReloadPi::RestartFrameTimer() {
@@ -279,44 +235,11 @@ void ChartReloadPi::RestartFrameTimer() {
   m_fixes_while_restarting = 0;
   bool handled = frame->GetEventHandler()->ProcessEvent(event);
   m_restarting = false;
-  if (m_restarts == 0) {
-    Log(wxString::Format("sent the timer event to %s: handled=%d, ran the "
+  if (m_watch.restarts() == 0) {
+    Log(
+        wxString::Format("sent the timer event to %s: handled=%d, ran the "
                          "timer handler=%d",
                          frame->GetClassInfo()->GetClassName(), handled,
                          m_fixes_while_restarting > 0));
-  }
-}
-
-void ChartReloadPi::WriteAlive() {
-  wxString text = wxString::Format("pid=%lu\nprotocol=1\nversion=%s\n",
-                                   wxGetProcessId(), PLUGIN_VERSION_STRING);
-  if (!WriteAtomically(Join(m_dir, "alive"), text)) {
-    Log("cannot write " + Join(m_dir, "alive"));
-  }
-}
-
-void ChartReloadPi::RemoveAlive() {
-  // Only remove our own file: another OpenCPN may have replaced it.
-  wxString path = Join(m_dir, "alive");
-  wxFFile file(path, "r");
-  wxString text;
-  if (!file.IsOpened() || !file.ReadAll(&text)) return;
-  file.Close();
-  if (text.Contains(wxString::Format("pid=%lu\n", wxGetProcessId()))) {
-    wxRemoveFile(path);
-  }
-}
-
-void ChartReloadPi::RemoveOldFiles(wxLongLong now) {
-  if (!wxDir::Exists(m_requests_dir)) return;
-  wxArrayString files;
-  wxDir::GetAllFiles(m_requests_dir, &files, wxEmptyString, wxDIR_FILES);
-  for (const wxString& path : files) {
-    if (!path.EndsWith(".result") && !path.EndsWith(".tmp")) continue;
-    wxDateTime modified = wxFileName(path).GetModificationTime();
-    if (modified.IsValid() &&
-        now - modified.GetValue() > kMaxResultAgeMs) {
-      wxRemoveFile(path);
-    }
   }
 }

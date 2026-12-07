@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Build the plugin for macOS (arm64 and x86_64) in build/.
 #
-#   scripts/build-macos.sh
+#   scripts/build-macos.sh [extra cmake options]
 #
 # Downloads OpenCPN's macOS dependency bundle (the wxWidgets OpenCPN.app is
 # built with) into build/deps the first time.
@@ -19,5 +19,6 @@ fi
 cmake -S "$root" -B "$root/build" \
   -DWX_PREFIX="$deps" \
   -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64" \
-  -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0
+  -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0 \
+  "$@"
 cmake --build "$root/build" --parallel
