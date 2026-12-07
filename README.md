@@ -57,11 +57,38 @@ OpenCPN.app ships) into `build/deps` the first time, and builds
 `build/libchart_reload_pi.dylib` against it, pointing it at the wxWidgets
 libraries inside OpenCPN.app.
 
-Linux, with wxWidgets 3.2 development files installed:
+Linux, with wxWidgets 3.2 development files installed (`libwxgtk3.2-dev` on
+Debian):
 
 ```bash
 cmake -S . -B build && cmake --build build
 ```
+
+Windows (32-bit, like OpenCPN for Windows), with Visual Studio, the
+[wxWidgets 3.2.9](https://github.com/wxWidgets/wxWidgets/releases/tag/v3.2.9)
+headers and `vc14x_Dev` libraries unpacked in `wx`, and
+`api-18/msvc-wx32/opencpn.lib` from
+[OpenCPN/opencpn-libs](https://github.com/OpenCPN/opencpn-libs):
+
+```bash
+cmake -S . -B build -A Win32 -DwxWidgets_ROOT_DIR=wx -DwxWidgets_LIB_DIR=wx/lib/vc14x_dll -DOPENCPN_LIB=opencpn.lib
+```
+
+```bash
+cmake --build build --config Release
+```
+
+Each build also makes `chart_reload_test`, which tests the plugin's logic and
+its side of [the protocol](PROTOCOL.md) without OpenCPN:
+
+```bash
+ctest --test-dir build --output-on-failure
+```
+
+CI builds and tests the plugin for the OpenCPN plugin catalog's macOS
+(universal), Debian 12 and 13 (x86_64 and arm64) and Windows (32-bit)
+targets, and checks formatting (`clang-format`) and the scripts
+(`shellcheck`). The armhf, Flatpak and Android targets are not built yet.
 
 ## Install
 
