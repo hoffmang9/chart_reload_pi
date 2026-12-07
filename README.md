@@ -104,4 +104,6 @@ library into OpenCPN's user plugin folder, then restart OpenCPN and enable
 ## License
 
 GPL-2.0-or-later, like OpenCPN. `api/ocpn_plugin.h` is OpenCPN's plugin API
-header from OpenCPN 5.14.2.
+header for API 1.18, `api-18/ocpn_plugin.h` from
+[OpenCPN/opencpn-libs](https://github.com/OpenCPN/opencpn-libs), the header
+that goes with the Windows `opencpn.lib` there.
