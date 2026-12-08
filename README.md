@@ -1,5 +1,7 @@
 # chart_reload_pi
 
+<img src="src/icon.svg" width="64" height="64" alt="">
+
 An OpenCPN plugin that lets a program running outside OpenCPN make it load
 charts that program changed, without restarting OpenCPN.
 
@@ -136,8 +138,10 @@ Every pull request's CI run also has all the packages in one artifact,
 From a release, download the `.tar.gz` for your platform and install it with
 *Options → Plugins → Import plugin…* in OpenCPN, then enable **Chart Reload**.
 
-Or copy the built library into OpenCPN's user plugin folder, restart OpenCPN
-and enable **Chart Reload** under *Options → Plugins*:
+Or quit OpenCPN, copy the built library into its user plugin folder, start
+OpenCPN and enable **Chart Reload** under *Options → Plugins*. (On macOS,
+overwriting the library of a running OpenCPN gets OpenCPN killed for an
+invalid code signature.)
 
 | Platform | Folder |
 |---|---|

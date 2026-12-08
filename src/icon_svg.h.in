@@ -1,0 +1,7 @@
+#ifndef CHART_RELOAD_PI_ICON_SVG_H
+#define CHART_RELOAD_PI_ICON_SVG_H
+
+// src/icon.svg, made into a string by CMake.
+static const char kIconSvg[] = R"svg(@ICON_SVG@)svg";
+
+#endif

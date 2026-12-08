@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.16)
 
-project(chart_reload_pi VERSION 0.1.0 LANGUAGES CXX)
+project(chart_reload_pi VERSION 0.1.1 LANGUAGES CXX)
 # Pre-release tag, such as "beta1"; empty for a release.
 set(PLUGIN_VERSION_PRE "")
 if(PLUGIN_VERSION_PRE)
@@ -30,6 +30,10 @@ else()
 endif()
 
 configure_file(src/version.h.in version.h @ONLY)
+# The plugin's icon, src/icon.svg, as a string in icon_svg.h.
+file(READ src/icon.svg ICON_SVG)
+configure_file(src/icon_svg.h.in icon_svg.h @ONLY)
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS src/icon.svg)
 # For scripts/package.sh.
 file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/plugin-version.txt"
   "${PLUGIN_VERSION_STRING}\n")
