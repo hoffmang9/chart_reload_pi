@@ -11,6 +11,7 @@
 set -euo pipefail
 
 runtime=${1:?usage: $0 RUNTIME (for example 25.08)}
+root=$(cd "$(dirname "$0")/.." && pwd)
 app=org.opencpn.OpenCPN
 remote=flathub
 
@@ -47,5 +48,5 @@ echo "OpenCPN $(flatpak info --user "$app" | awk '/Version:/ {print $2}')" \
 [[ $(app_runtime) == "$runtime" ]]
 
 # The SDK has cmake, the compilers and nm; OpenCPN's /app has its wxWidgets.
-flatpak run --user --devel --filesystem="$PWD" \
-  --command="$PWD/scripts/build.sh" "$app" build-flatpak
+flatpak run --user --devel --filesystem="$root" \
+  --command="$root/scripts/build.sh" "$app" "$root/build-flatpak"

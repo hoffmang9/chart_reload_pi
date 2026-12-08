@@ -42,7 +42,8 @@ update and then delete the chart database it works on.
 - Requests that arrive together are answered by one update.
 - An update re-reads every chart in OpenCPN's chart folders. A request within
   5 minutes of the last update is answered `queued`, and one more update runs
-  when the 5 minutes have passed.
+  when the 5 minutes have passed. If OpenCPN refuses that update (5.14 never
+  does), it is tried again 5 minutes later.
 - While the OpenCPN settings dialog is open, requests wait until it closes.
 - Messages go to OpenCPN's log (`opencpn.log`), prefixed `chart_reload_pi:`.
 
@@ -52,8 +53,10 @@ Each platform has a script that sets up wxWidgets and then runs
 `scripts/build.sh`, which builds with warnings as errors, runs the tests,
 and checks the plugin with `scripts/check-plugin.sh` (it exports what
 OpenCPN looks for, and on macOS it holds both architectures, loads
-wxWidgets from OpenCPN.app and is signed). Everything the scripts download
-is pinned to a SHA-256.
+wxWidgets from OpenCPN.app and is signed). The scripts run from any
+folder. Each builds in `build-<platform>` and keeps what it downloads in
+`deps/<platform>`, both in the repository, and everything it downloads is
+pinned to a SHA-256.
 
 macOS (arm64 and x86_64, macOS 11 or later):
 
@@ -62,16 +65,19 @@ scripts/build-macos.sh
 ```
 
 It downloads OpenCPN's macOS dependency bundle (the wxWidgets build that
-OpenCPN.app ships) into `build/deps` the first time, and builds
-`build/libchart_reload_pi.dylib` against it, pointing it at the wxWidgets
+OpenCPN.app ships) into `deps/macos` the first time, and builds
+`build-macos/libchart_reload_pi.dylib` against it, pointing it at the wxWidgets
 libraries inside OpenCPN.app.
 
 Linux, with wxWidgets 3.2 development files installed (`libwxgtk3.2-dev` on
 Debian):
 
 ```bash
-scripts/build.sh build
+scripts/build.sh build-linux
 ```
+
+It builds a Release; set `BUILD_TYPE` (for example `BUILD_TYPE=Debug`) for
+another type.
 
 `scripts/build-debian.sh` does the same in a fresh Debian container, and
 `scripts/build-flatpak.sh 25.08` builds for the Flathub OpenCPN on runtime
@@ -135,8 +141,10 @@ CI publish every package as a GitHub pre-release: for each target a
 matching `.xml` catalog metadata, with the tarball's address and checksum
 (`scripts/package.sh` makes them, and `scripts/check-packages.sh` checks
 them against the catalog's schema before anything is published; it works on
-a downloaded release too). A tag that does not match the version fails
-within seconds. A pull request against the
+a downloaded release too; the release job checks again what it publishes).
+On a tag that does not match the version, the lint job fails within
+seconds, so nothing is published, although the builds still run to the
+end. A pull request against the
 [OpenCPN plugin catalog](https://github.com/OpenCPN/plugins) adds the `.xml`
 files to its `metadata` folder.
 

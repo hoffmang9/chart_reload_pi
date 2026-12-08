@@ -56,14 +56,14 @@ jobs:
       - uses: actions/checkout@v7
       - uses: actions/cache@v6
         with:
-          path: build/deps
+          path: deps/macos
           key: macos-deps-${{ hashFiles('scripts/build-macos.sh', 'scripts/lib.sh') }}
       - name: Build, test and check
         run: scripts/build-macos.sh
       - name: Package
         run: >-
-          scripts/package.sh build darwin-wx32 11 'arm64;x86_64'
-          build/libchart_reload_pi.dylib
+          scripts/package.sh build-macos darwin-wx32 11 'arm64;x86_64'
+          build-macos/libchart_reload_pi.dylib
       - uses: actions/upload-artifact@v7
         with:
           name: package-darwin-wx32
@@ -188,11 +188,21 @@ jobs:
   # take a moment to become downloadable after it is uploaded.)
   packages:
     needs: [lint, core, macos, debian, flatpak, windows]
+    # main requires this check, so it stands for every job: it runs even when
+    # one of them fails, and fails itself. (A job skipped because a job it
+    # needs failed would count as passed.)
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     permissions:
       contents: read  # to check out the scripts
       actions: write  # to delete the per-platform artifacts once merged
     steps:
+      - name: Every job passed
+        env:
+          RESULTS: ${{ toJSON(needs.*.result) }}
+        run: >-
+          jq -e 'all(. == "success")' <<< "$RESULTS" > /dev/null ||
+          { echo "a job did not pass: $RESULTS"; exit 1; }
       - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
         with:
@@ -219,6 +229,8 @@ jobs:
       contents: write
     steps:
       - uses: actions/checkout@v7
+      - name: Install xmllint
+        run: sudo apt-get install -qq -y --no-install-recommends libxml2-utils > /dev/null
       - name: Publish release
         env:
           GH_TOKEN: ${{ github.token }}

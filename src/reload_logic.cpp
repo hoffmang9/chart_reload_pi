@@ -28,16 +28,19 @@ Action Scheduler::Next(Millis now, bool have_requests, bool settings_open) {
     return Action::kQueue;
   }
   started_ = now;
+  starting_rerun_ = rerun_;
   rerun_ = false;
   return Action::kStart;
 }
 
 TimerCheck FrameTimerWatch::Next(Millis now) {
-  if (!watch_until_ || now > *watch_until_) return {TimerState::kNotWatching};
+  if (!update_started_ || now > *update_started_ + kWatchMs) {
+    return {TimerState::kNotWatching};
+  }
   // Each restart starts OpenCPN's timer over, so give it time to fire before
   // judging it again. Restarting on every tick would keep resetting a timer
   // that is about to fire, and it never would.
-  Millis last_sign = std::max({update_started_, last_fix_, last_restart_});
+  Millis last_sign = std::max({*update_started_, last_fix_, last_restart_});
   if (now - last_sign >= kStoppedMs) return {TimerState::kStopped, restarts_};
   if (restarts_ > 0 && last_fix_ > last_restart_) {
     int took = restarts_;

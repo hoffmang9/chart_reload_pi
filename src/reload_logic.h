@@ -46,10 +46,15 @@ public:
   // What to do now, on every tick. Records the start (kStart) or the queued
   // requests (kQueue) itself: the caller only carries the action out.
   Action Next(Millis now, bool have_requests, bool settings_open);
+  // OpenCPN refused the update Next() last said to start. If requests
+  // answered "queued" were waiting for it, try again once the window after
+  // it has passed; requests answered with the refusal have been told.
+  void Refused() { rerun_ = starting_rerun_; }
 
 private:
   std::optional<Millis> started_;  // when the last update started
   bool rerun_ = false;             // queued requests need another update
+  bool starting_rerun_ = false;    // the last start was such an update
 };
 
 // What the frame timer is doing, judged by position fixes.
@@ -73,7 +78,6 @@ class FrameTimerWatch {
 public:
   void UpdateStarted(Millis now) {
     update_started_ = now;
-    watch_until_ = now + kWatchMs;
     restarts_ = 0;
   }
   // A position fix from the frame timer, not from a restart.
@@ -87,9 +91,9 @@ public:
   TimerCheck Next(Millis now);
 
 private:
-  std::optional<Millis> watch_until_;
   // Signs of life: the timer counts as stopped kStoppedMs after the last.
-  Millis update_started_ = 0;
+  // Watching lasts kWatchMs from the update.
+  std::optional<Millis> update_started_;
   Millis last_fix_ = 0;
   Millis last_restart_ = 0;
   int restarts_ = 0;  // since the update, or since the timer last ran again

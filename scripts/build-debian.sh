@@ -13,4 +13,5 @@ apt-get update -qq
 apt-get install -qq -y --no-install-recommends \
   binutils cmake g++ libwxgtk3.2-dev make > /dev/null
 
-"$(dirname "$0")/build.sh" build-debian
+root=$(cd "$(dirname "$0")/.." && pwd)
+"$root/scripts/build.sh" "$root/build-debian"

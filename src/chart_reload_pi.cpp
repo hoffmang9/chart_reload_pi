@@ -191,9 +191,12 @@ void ChartReloadPi::HandleRequests(Millis now) {
 
   std::string result = "status=queued\n";
   if (action == Action::kStart) {
-    result = StartUpdate(now) ? "status=started\n"
-                              : "status=failed\nmessage=OpenCPN refused the "
-                                "chart database update\n";
+    result = "status=started\n";
+    if (!StartUpdate(now)) {
+      m_scheduler.Refused();
+      result =
+          "status=failed\nmessage=OpenCPN refused the chart database update\n";
+    }
   }
   if (!requests.empty() && !m_folder->Answer(requests, result)) {
     // The requests are gone anyway, or every tick would start another

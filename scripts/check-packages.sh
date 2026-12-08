@@ -49,6 +49,8 @@ for xml in "${xmls[@]}"; do
   xmllint --noout --schema "$schema" "$xml"
   member=$(tar -tzf "$tarball" | grep -x '[^/]*/metadata\.xml') ||
     fail "$tarball has no metadata.xml"
+  [[ $member != *$'\n'* ]] ||
+    fail "$tarball has more than one metadata.xml:"$'\n'"$member"
   tar -xzOf "$tarball" "$member" | xmllint --noout --schema "$schema" -
   checksum=$(xmllint --xpath 'normalize-space(//tarball-checksum)' "$xml")
   [[ $checksum == "$(sha256 "$tarball")" ]] ||

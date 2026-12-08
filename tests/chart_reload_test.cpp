@@ -104,6 +104,31 @@ void SchedulerStartsAtTimeZero() {
   CHECK(scheduler.Next(1, true, false) == Action::kQueue);
 }
 
+void SchedulerRetriesARefusedRerun() {
+  Scheduler scheduler;
+  CHECK(scheduler.Next(0, true, false) == Action::kStart);
+  CHECK(scheduler.Next(1, true, false) == Action::kQueue);
+  // The rerun the queued request waits for is refused: try again after
+  // another window, without new requests.
+  Millis due = kRerunWindowMs;
+  CHECK(scheduler.Next(due, false, false) == Action::kStart);
+  scheduler.Refused();
+  CHECK(scheduler.Next(due + kRerunWindowMs - 1, false, false) ==
+        Action::kNothing);
+  CHECK(scheduler.Next(due + kRerunWindowMs, false, false) == Action::kStart);
+  // That one runs: nothing more.
+  CHECK(scheduler.Next(due + 3 * kRerunWindowMs, false, false) ==
+        Action::kNothing);
+}
+
+void SchedulerDoesNotRetryARefusedFirstStart() {
+  // The requests were answered with the refusal; nothing else waits.
+  Scheduler scheduler;
+  CHECK(scheduler.Next(0, true, false) == Action::kStart);
+  scheduler.Refused();
+  CHECK(scheduler.Next(kRerunWindowMs, false, false) == Action::kNothing);
+}
+
 void WatchIgnoresTheTimerWithoutAnUpdate() {
   FrameTimerWatch watch;
   CHECK(watch.Next(100000).state == TimerState::kNotWatching);
@@ -260,6 +285,8 @@ void WritesAtomically() {
 int main() {
   SchedulerStartsAndQueues();
   SchedulerStartsAtTimeZero();
+  SchedulerRetriesARefusedRerun();
+  SchedulerDoesNotRetryARefusedFirstStart();
   WatchIgnoresTheTimerWithoutAnUpdate();
   WatchRestartsAStoppedTimerUntilItRuns();
   WatchCountsFromTheUpdateWithoutFixes();

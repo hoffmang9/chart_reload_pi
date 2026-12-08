@@ -63,7 +63,7 @@ result is `key=value` lines; `status` is always present:
 | status | Meaning |
 |---|---|
 | `started` | OpenCPN started updating its chart database. The update runs in the background; charts appear when it finishes. |
-| `queued` | An update started in the last few minutes may not have seen these changes, so another one will start when that window has passed. |
+| `queued` | An update started in the last few minutes may not have seen these changes, so another one will start when that window has passed. No further answer comes; if OpenCPN refuses that update, the plugin tries again after another window. |
 | `failed` | OpenCPN refused the update. `message` says why. (OpenCPN 5.14 never refuses.) |
 
 A request stays in place, unanswered, while the update cannot start, for
