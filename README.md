@@ -109,8 +109,9 @@ and every package's metadata against the catalog's schema:
 | `msvc-64` | 10 | 64-bit Windows OpenCPN, 5.15 and later |
 
 OpenCPN only offers a Linux package built for its own Debian release or
-Flatpak runtime, so each one is built separately, natively, in a container
-for that release.
+Flatpak runtime, so each one is built separately, in a container for that
+release. The armhf packages build on GitHub's arm64 runners: natively on
+machines that run 32-bit ARM code, under QEMU on those that don't.
 
 There is no Android package, on purpose. The plugin exists for programs
 outside OpenCPN, and on Android no other app can write into OpenCPN's

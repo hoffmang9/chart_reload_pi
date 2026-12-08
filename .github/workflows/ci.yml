@@ -68,8 +68,9 @@ jobs:
           path: dist/
 
   # Catalog targets debian-x86_64, debian-arm64 and debian-armhf (32-bit
-  # Raspberry Pi OS). Ubuntu hosts use the Debian packages. GitHub's arm64
-  # runners run 32-bit ARM natively, so armhf builds there without emulation.
+  # Raspberry Pi OS). Ubuntu hosts use the Debian packages. armhf builds on
+  # the arm64 runners: natively where the machine runs 32-bit ARM code, which
+  # only some of them do, and under QEMU on the others.
   debian:
     name: debian-${{ matrix.version }} ${{ matrix.arch }}
     runs-on: ${{ matrix.arch == 'x86_64' && 'ubuntu-24.04' || 'ubuntu-24.04-arm' }}
@@ -87,6 +88,20 @@ jobs:
           - {arch: armhf, platform: linux/arm/v7}
     steps:
       - uses: actions/checkout@v7
+      - name: Check for 32-bit ARM support
+        id: arm32
+        if: matrix.arch == 'armhf'
+        run: |
+          if docker run --rm --platform linux/arm/v7 ${{ matrix.image }} true; then
+            echo "Running 32-bit ARM natively"
+          else
+            echo "This runner cannot run 32-bit ARM; using QEMU"
+            echo "qemu=true" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: docker/setup-qemu-action@v4
+        if: steps.arm32.outputs.qemu == 'true'
+        with:
+          platforms: arm
       - name: Build and test
         run: >-
           docker run --rm --platform ${{ matrix.platform }}
