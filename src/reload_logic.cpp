@@ -43,7 +43,7 @@ TimerCheck FrameTimerWatch::Next(Millis now) {
   Millis last_sign = std::max({*update_started_, last_fix_, last_restart_});
   if (now - last_sign >= kStoppedMs) return {TimerState::kStopped, restarts_};
   if (restarts_ > 0 && last_fix_ > last_restart_) {
-    int took = restarts_;
+    int took=restarts_;
     restarts_ = 0;
     return {TimerState::kRunningAgain, took};
   }
