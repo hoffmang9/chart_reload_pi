@@ -123,10 +123,13 @@ workaround is also written for the desktop OpenCPN window.
 Pushing a tag `v<version>`, matching the version in `CMakeLists.txt`, makes
 CI publish every package as a GitHub pre-release: for each target a
 `chart_reload_pi-<version>_<target>-<target version>-<arch>.tar.gz` and the
-matching `.xml` catalog metadata, with the tarball's address and checksum.
-`scripts/package.sh` makes them; a pull request against the
+matching `.xml` catalog metadata, with the tarball's address and checksum
+(`scripts/package.sh` makes them). A pull request against the
 [OpenCPN plugin catalog](https://github.com/OpenCPN/plugins) adds the `.xml`
 files to its `metadata` folder.
+
+Every pull request's CI run also has all the packages in one artifact,
+`chart_reload_pi-packages`, on the run's *Summary* page.
 
 ## Install
 
