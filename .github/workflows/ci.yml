@@ -213,23 +213,20 @@ jobs:
           name: package-${{ matrix.target }}
           path: dist/
 
-  # Gather every package into one artifact, chart_reload_pi-packages, and
-  # check them all against the catalog's schema.
+  # Check every package against the catalog's schema, then gather them into
+  # one artifact, chart_reload_pi-packages. (Merging last: an artifact can
+  # take a moment to become downloadable after it is uploaded.)
   packages:
     needs: [lint, macos, debian, flatpak, windows]
     runs-on: ubuntu-latest
     permissions:
       actions: write  # to delete the per-platform artifacts once merged
     steps:
-      - uses: actions/upload-artifact/merge@v7
-        with:
-          name: chart_reload_pi-packages
-          pattern: package-*
-          delete-merged: true
       - uses: actions/download-artifact@v8
         with:
-          name: chart_reload_pi-packages
+          pattern: package-*
           path: dist
+          merge-multiple: true
       - name: Check packages
         run: |
           sudo apt-get install -qq -y --no-install-recommends libxml2-utils > /dev/null
@@ -248,6 +245,11 @@ jobs:
           done
           # 1 macOS + 9 Debian + 4 Flatpak + 2 Windows.
           [[ $count -eq 16 ]] || { echo "expected 16 packages, found $count"; exit 1; }
+      - uses: actions/upload-artifact/merge@v7
+        with:
+          name: chart_reload_pi-packages
+          pattern: package-*
+          delete-merged: true
 
   # On a v* tag, publish the packages as a GitHub release.
   release:
@@ -255,12 +257,21 @@ jobs:
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     permissions:
+      actions: read  # to download the artifact
       contents: write
     steps:
-      - uses: actions/download-artifact@v8
-        with:
-          name: chart_reload_pi-packages
-          path: dist
+      - name: Download packages
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # The artifact was just made; retry until it is downloadable.
+          for attempt in 1 2 3 4 5 6 7 8 9 10; do
+            gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" \
+              --name chart_reload_pi-packages --dir dist && exit 0
+            echo "attempt $attempt failed; retrying"
+            sleep 6
+          done
+          exit 1
       - name: Publish release
         env:
           GH_TOKEN: ${{ github.token }}
