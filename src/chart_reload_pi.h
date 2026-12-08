@@ -14,6 +14,7 @@
 #include <wx/timer.h>
 #include <wx/wx.h>
 
+#include <cstdint>  // ocpn_plugin.h uses uint8_t without including it
 #include <memory>
 
 #include "ocpn_plugin.h"

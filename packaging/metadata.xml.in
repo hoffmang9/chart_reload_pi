@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<plugin version="1">
+  <name> Chart Reload </name>
+  <version> @VERSION@ </version>
+  <release> 0 </release>
+  <summary> Reload charts when another program changes them </summary>
+
+  <api-version> 1.18 </api-version>
+  <open-source> yes </open-source>
+  <author> Gene Hoffman </author>
+  <source> https://github.com/hoffmang9/chart_reload_pi </source>
+  <info-url> https://github.com/hoffmang9/chart_reload_pi </info-url>
+
+  <description>
+Lets a chart downloader running outside OpenCPN, such as enc-sync, make a
+running OpenCPN load the charts it changed, without restarting OpenCPN: the
+program drops a request file in OpenCPN's data folder and the plugin starts
+an in-place chart database update. On OpenCPN 5.14 it also restarts the main
+timers that such an update stops (OpenCPN issue 5518), so own ship, AIS,
+tracks and anchor watch keep running. See PROTOCOL.md in the source.
+  </description>
+
+  <target>@TARGET@</target>
+  <target-version>@TARGET_VERSION@</target-version>
+  <target-arch>@TARGET_ARCH@</target-arch>
+  <tarball-url> @TARBALL_URL@ </tarball-url>
+@CHECKSUM_LINE@
+</plugin>

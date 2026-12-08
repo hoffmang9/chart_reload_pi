@@ -64,11 +64,18 @@ Debian):
 cmake -S . -B build && cmake --build build
 ```
 
-Windows (32-bit, like OpenCPN for Windows), with Visual Studio, the
-[wxWidgets 3.2.9](https://github.com/wxWidgets/wxWidgets/releases/tag/v3.2.9)
-headers and `vc14x_Dev` libraries unpacked in `wx`, and
-`api-18/msvc-wx32/opencpn.lib` from
-[OpenCPN/opencpn-libs](https://github.com/OpenCPN/opencpn-libs):
+`scripts/build-debian.sh` does the same in a fresh Debian container, and
+`scripts/build-flatpak.sh 25.08` builds for the Flathub OpenCPN on runtime
+25.08 inside the Flatpak SDK (needs `flatpak`).
+
+Windows, with Visual Studio, OpenCPN's import library `opencpn.lib` from
+[OpenCPN/opencpn-libs](https://github.com/OpenCPN/opencpn-libs), and the
+wxWidgets headers and `_Dev` libraries unpacked in `wx`:
+
+| OpenCPN | `-A` | wxWidgets | `wxWidgets_LIB_DIR` | `opencpn.lib` |
+|---|---|---|---|---|
+| 5.14 and earlier (32-bit) | `Win32` | [3.2.9](https://github.com/wxWidgets/wxWidgets/releases/tag/v3.2.9) `vc14x` | `wx/lib/vc14x_dll` | `api-18/msvc-wx32` |
+| 5.15 and later (64-bit) | `x64` | [3.3.4](https://github.com/wxWidgets/wxWidgets/releases/tag/v3.3.4) `vc14x_x64` | `wx/lib/vc14x_x64_dll` | `api-18/msvc-wx33-x64` |
 
 ```bash
 cmake -S . -B build -A Win32 -DwxWidgets_ROOT_DIR=wx -DwxWidgets_LIB_DIR=wx/lib/vc14x_dll -DOPENCPN_LIB=opencpn.lib
@@ -85,16 +92,49 @@ its side of [the protocol](PROTOCOL.md) without OpenCPN:
 ctest --test-dir build --output-on-failure
 ```
 
-CI builds and tests the plugin for the OpenCPN plugin catalog's macOS
-(universal), Debian 12 and 13 (x86_64 and arm64) and Windows (32-bit)
-targets, and checks formatting (`clang-format`) and the scripts
-(`shellcheck`). The armhf, Flatpak and Android targets are not built yet.
+## Platforms
+
+CI builds, tests and packages the plugin for these OpenCPN plugin catalog
+targets, and checks formatting (`clang-format`), the scripts (`shellcheck`)
+and every package's metadata against the catalog's schema:
+
+| Catalog target | Versions | Notes |
+|---|---|---|
+| `darwin-wx32` | 11 | One file for arm64 and x86_64; macOS 11 or later |
+| `debian-x86_64` | 12, 13, 14 | Ubuntu 23.04 to 24.04 use the Debian 12 package, Ubuntu 26.04 (OpenCPN 5.15) the Debian 13 one |
+| `debian-arm64` | 12, 13, 14 | Includes 64-bit Raspberry Pi OS |
+| `debian-armhf` | 12, 13, 14 | 32-bit Raspberry Pi OS |
+| `flatpak-x86_64`, `flatpak-aarch64` | 24.08, 25.08 | Flathub's OpenCPN 5.12 and 5.14; no OpenCPN Flatpak uses 26.08 yet |
+| `msvc-wx32` | 10 | 32-bit Windows OpenCPN, 5.14 and earlier |
+| `msvc-64` | 10 | 64-bit Windows OpenCPN, 5.15 and later |
+
+OpenCPN only offers a Linux package built for its own Debian release or
+Flatpak runtime, so each one is built separately, in a container for that
+release. The armhf packages build on GitHub's arm64 runners: natively on
+machines that run 32-bit ARM code, under QEMU on those that don't.
+
+There is no Android package, on purpose. The plugin exists for programs
+outside OpenCPN, and on Android no other app can write into OpenCPN's
+private data folder, so no request could ever reach it. Its frame timer
+workaround is also written for the desktop OpenCPN window.
+
+## Releases
+
+Pushing a tag `v<version>`, matching the version in `CMakeLists.txt`, makes
+CI publish every package as a GitHub pre-release: for each target a
+`chart_reload_pi-<version>_<target>-<target version>-<arch>.tar.gz` and the
+matching `.xml` catalog metadata, with the tarball's address and checksum.
+`scripts/package.sh` makes them; a pull request against the
+[OpenCPN plugin catalog](https://github.com/OpenCPN/plugins) adds the `.xml`
+files to its `metadata` folder.
 
 ## Install
 
-Until there are release packages for OpenCPN's plugin manager, copy the
-library into OpenCPN's user plugin folder, then restart OpenCPN and enable
-**Chart Reload** under *Options → Plugins*:
+From a release, download the `.tar.gz` for your platform and install it with
+*Options → Plugins → Import plugin…* in OpenCPN, then enable **Chart Reload**.
+
+Or copy the built library into OpenCPN's user plugin folder, restart OpenCPN
+and enable **Chart Reload** under *Options → Plugins*:
 
 | Platform | Folder |
 |---|---|

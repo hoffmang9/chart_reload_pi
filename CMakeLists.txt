@@ -30,6 +30,9 @@ else()
 endif()
 
 configure_file(src/version.h.in version.h @ONLY)
+# For scripts/package.sh.
+file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/plugin-version.txt"
+  "${PLUGIN_VERSION_STRING}\n")
 
 # The plugin's logic and its side of the request protocol: plain C++, no
 # wxWidgets or OpenCPN, so the tests build and run anywhere.
@@ -92,8 +95,9 @@ else()
 endif()
 
 if(WIN32)
-  # OpenCPN for Windows is 32-bit; plugins link its API through an import
-  # library, api-18/msvc-wx32/opencpn.lib in OpenCPN/opencpn-libs.
+  # Plugins link OpenCPN's API through an import library from
+  # OpenCPN/opencpn-libs: api-18/msvc-wx32/opencpn.lib for 32-bit OpenCPN
+  # (5.14 and earlier), api-18/msvc-wx33-x64/opencpn.lib for 64-bit (5.15+).
   set(OPENCPN_LIB "" CACHE FILEPATH "OpenCPN's opencpn.lib import library")
   if(NOT EXISTS "${OPENCPN_LIB}")
     message(FATAL_ERROR "Set OPENCPN_LIB to OpenCPN's opencpn.lib")
