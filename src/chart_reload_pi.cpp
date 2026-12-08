@@ -10,10 +10,17 @@
  */
 #include "chart_reload_pi.h"
 
-#include <wx/dcmemory.h>
+#include <wx/bmpbndl.h>
 #include <wx/utils.h>
 
+#include "icon_svg.h"
 #include "version.h"
+
+// wxWidgets 3.2 and later draw SVG with their built-in NanoSVG, except in
+// ports without raw bitmap access, which OpenCPN does not use.
+#ifndef wxHAS_SVG
+#error "the plugin icon needs a wxWidgets with SVG support (wxHAS_SVG)"
+#endif
 
 using chart_reload::Action;
 using chart_reload::Millis;
@@ -30,6 +37,10 @@ constexpr Millis kCleanupEveryMs = 60L * 60 * 1000;
 // OpenCPN's 1 Hz frame timer, FRAME_TIMER_1 in model/include/model/idents.h:
 // wxID_HIGHEST + 3 in every release from 5.8 through 5.14.
 constexpr int kFrameTimer1Id = wxID_HIGHEST + 3;
+
+// The plugin list scales the icon to four characters wide, up to about 64
+// pixels on a high-resolution screen.
+constexpr int kIconPx = 64;
 
 Millis Now() { return wxGetUTCTimeMillis().GetValue(); }
 
@@ -74,16 +85,6 @@ int ChartReloadPi::Init() {
     Log("cannot write " + FromPath(m_folder->dir() / "alive"));
   }
 
-  m_bitmap = wxBitmap(32, 32);
-  {
-    wxMemoryDC dc(m_bitmap);
-    dc.SetBackground(wxBrush(wxColour(40, 110, 170)));
-    dc.Clear();
-    dc.SetPen(wxPen(*wxWHITE, 3));
-    dc.SetBrush(*wxTRANSPARENT_BRUSH);
-    dc.DrawCircle(16, 16, 9);
-  }
-
   m_tick.SetOwner(this);
   Bind(wxEVT_TIMER, &ChartReloadPi::OnTick, this, m_tick.GetId());
   m_tick.Start(kTickMs, wxTIMER_CONTINUOUS);
@@ -107,7 +108,14 @@ int ChartReloadPi::GetPlugInVersionPatch() { return PLUGIN_VERSION_PATCH; }
 int ChartReloadPi::GetPlugInVersionPost() { return 0; }
 const char* ChartReloadPi::GetPlugInVersionPre() { return PLUGIN_VERSION_PRE; }
 const char* ChartReloadPi::GetPlugInVersionBuild() { return ""; }
-wxBitmap* ChartReloadPi::GetPlugInBitmap() { return &m_bitmap; }
+// OpenCPN may ask before Init(), for a plugin that is installed but disabled.
+wxBitmap* ChartReloadPi::GetPlugInBitmap() {
+  if (!m_bitmap.IsOk()) {
+    const wxSize size(kIconPx, kIconPx);
+    m_bitmap = wxBitmapBundle::FromSVG(kIconSvg, size).GetBitmap(size);
+  }
+  return &m_bitmap;
+}
 wxString ChartReloadPi::GetCommonName() { return "Chart Reload"; }
 
 wxString ChartReloadPi::GetShortDescription() {
