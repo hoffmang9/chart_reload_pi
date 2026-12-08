@@ -17,6 +17,9 @@ if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
 endif()
 
 option(WARNINGS_AS_ERRORS "Treat compiler warnings as errors" OFF)
+# Off builds only the logic and its tests, which need neither wxWidgets nor
+# OpenCPN (scripts/test-core.sh).
+option(BUILD_PLUGIN "Build the OpenCPN plugin" ON)
 if(MSVC)
   add_compile_options(/W4 /utf-8)
   if(WARNINGS_AS_ERRORS)
@@ -30,16 +33,10 @@ else()
 endif()
 
 configure_file(src/version.h.in version.h @ONLY)
-# The plugin's icon, src/icon.svg, as a string in icon_svg.h.
-file(READ src/icon.svg ICON_SVG)
-configure_file(src/icon_svg.h.in icon_svg.h @ONLY)
-set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS src/icon.svg)
-# For scripts/package.sh.
-file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/plugin-version.txt"
-  "${PLUGIN_VERSION_STRING}\n")
 
 # The plugin's logic and its side of the request protocol: plain C++, no
-# wxWidgets or OpenCPN, so the tests build and run anywhere.
+# wxWidgets or OpenCPN, so the tests build and run anywhere (with
+# -DBUILD_PLUGIN=OFF where wxWidgets or OpenCPN's import library is missing).
 add_library(chart_reload_core STATIC src/reload_logic.cpp
                                      src/request_folder.cpp)
 target_include_directories(chart_reload_core PUBLIC src)
@@ -51,7 +48,23 @@ add_executable(chart_reload_test tests/chart_reload_test.cpp)
 target_link_libraries(chart_reload_test PRIVATE chart_reload_core)
 add_test(NAME chart_reload_test COMMAND chart_reload_test)
 
+if(NOT BUILD_PLUGIN)
+  return()
+endif()
+
+# The plugin's icon, src/icon.svg, as a string in icon_svg.h.
+file(READ src/icon.svg ICON_SVG)
+configure_file(src/icon_svg.h.in icon_svg.h @ONLY)
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS src/icon.svg)
+# For scripts/package.sh.
+file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/plugin-version.txt"
+  "${PLUGIN_VERSION_STRING}\n")
+
 add_library(chart_reload_pi MODULE src/chart_reload_pi.cpp)
+# The plugin's path, for scripts/build.sh: plugin-Release.txt for a Release
+# build, with any generator.
+file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/plugin-$<CONFIG>.txt"
+  CONTENT "$<TARGET_FILE:chart_reload_pi>\n")
 target_include_directories(chart_reload_pi PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
 # OpenCPN's plugin API header, as released: not ours to warn about.
 target_include_directories(chart_reload_pi SYSTEM PRIVATE

@@ -1,26 +1,27 @@
 name: CI
 
-# Pull requests (opened, reopened, or pushed to), and v* tags, which publish
-# a release.
+# Pull requests (opened, reopened, or pushed to); pushes to main, which also
+# keep main's caches warm (caches made on a pull request or tag are seen only
+# there); and v* tags, which publish a release.
 on:
   pull_request:
   push:
+    branches: [main]
     tags: ['v*']
 
 permissions:
   contents: read
 
-# A new push to a pull request cancels its run still in progress. Release
-# runs are never cancelled.
+# A new push to a pull request cancels its run still in progress. Runs on
+# main and release runs are never cancelled.
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+# Building, testing and checking happen in scripts/, which shellcheck covers
+# and which run by hand too; the jobs here only set up each environment.
+# Downloads are pinned, with their SHA-256, in the scripts that make them.
 env:
-  # OpenCPN/opencpn-libs commit providing the Windows import libraries.
-  OPENCPN_LIBS_COMMIT: 8544820e9ea678877437f800ff9b5607752af276
-  # OpenCPN/plugins commit providing the catalog's metadata schema.
-  OPENCPN_PLUGINS_COMMIT: 75485892fb1e1041fb2b1daef10cd8c57f19680e
   # Packages link to the release for this tag (see scripts/package.sh).
   RELEASE_TAG: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || '' }}
 
@@ -35,6 +36,18 @@ jobs:
           --dry-run --Werror src/*.cpp src/*.h tests/*.cpp
       - name: shellcheck
         run: shellcheck scripts/*.sh
+      - name: Tag matches the version
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: scripts/check-version.sh "$RELEASE_TAG"
+
+  # The logic and protocol tests on their own, without wxWidgets, under
+  # AddressSanitizer and UndefinedBehaviorSanitizer.
+  core:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Test
+        run: scripts/test-core.sh
 
   # Catalog target darwin-wx32: arm64 and x86_64 in one file.
   macos:
@@ -44,22 +57,9 @@ jobs:
       - uses: actions/cache@v6
         with:
           path: build/deps
-          key: macos-deps-${{ hashFiles('scripts/build-macos.sh') }}
-      - name: Build
-        run: scripts/build-macos.sh -DWARNINGS_AS_ERRORS=ON
-      - name: Test
-        run: ctest --test-dir build --output-on-failure
-      - name: Check plugin
-        run: |
-          plugin=build/libchart_reload_pi.dylib
-          lipo -archs "$plugin" | tee archs
-          grep -w arm64 archs && grep -w x86_64 archs
-          nm -gU "$plugin" > exports
-          grep -w _create_pi exports && grep -w _destroy_pi exports
-          # wxWidgets must come from OpenCPN.app, not the build machine.
-          otool -L "$plugin"
-          ! otool -L "$plugin" | grep -q /usr/local/
-          codesign --verify --strict "$plugin"
+          key: macos-deps-${{ hashFiles('scripts/build-macos.sh', 'scripts/lib.sh') }}
+      - name: Build, test and check
+        run: scripts/build-macos.sh
       - name: Package
         run: >-
           scripts/package.sh build darwin-wx32 11 'arm64;x86_64'
@@ -68,6 +68,7 @@ jobs:
         with:
           name: package-darwin-wx32
           path: dist/
+          if-no-files-found: error
 
   # Catalog targets debian-x86_64, debian-arm64 and debian-armhf (32-bit
   # Raspberry Pi OS). Ubuntu hosts use the Debian packages. armhf builds on
@@ -104,7 +105,7 @@ jobs:
         if: steps.arm32.outputs.qemu == 'true'
         with:
           platforms: arm
-      - name: Build and test
+      - name: Build, test and check
         run: >-
           docker run --rm --platform ${{ matrix.platform }}
           -v "$PWD:/src" -w /src ${{ matrix.image }}
@@ -118,6 +119,7 @@ jobs:
         with:
           name: package-debian-${{ matrix.version }}-${{ matrix.arch }}
           path: dist/
+          if-no-files-found: error
 
   # Catalog targets flatpak-x86_64 and flatpak-aarch64, for the Flathub
   # OpenCPN on each freedesktop runtime: 24.08 is OpenCPN 5.12, 25.08 is 5.14.
@@ -135,7 +137,7 @@ jobs:
         run: |
           sudo apt-get update -qq
           sudo apt-get install -qq -y --no-install-recommends flatpak
-      - name: Build and test
+      - name: Build, test and check
         run: scripts/build-flatpak.sh ${{ matrix.runtime }}
       - name: Package
         run: >-
@@ -146,6 +148,7 @@ jobs:
         with:
           name: package-flatpak-${{ matrix.runtime }}-${{ matrix.arch }}
           path: dist/
+          if-no-files-found: error
 
   # Catalog targets msvc-wx32 (32-bit OpenCPN 5.14 and earlier, wxWidgets
   # 3.2) and msvc-64 (64-bit OpenCPN 5.15 and later, wxWidgets 3.3).
@@ -156,72 +159,41 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - target: msvc-wx32
-            arch: x86
-            cmake_arch: Win32
-            wx: 3.2.9
-            wx_libs: vc14x
-            opencpn_lib: msvc-wx32
-          - target: msvc-64
-            arch: x86_64
-            cmake_arch: x64
-            wx: 3.3.4
-            wx_libs: vc14x_x64
-            opencpn_lib: msvc-wx33-x64
+          - {target: msvc-wx32, arch: x86}
+          - {target: msvc-64, arch: x86_64}
     defaults:
       run:
         shell: bash
     steps:
       - uses: actions/checkout@v7
       - uses: actions/cache@v6
-        id: wx
         with:
-          path: wx
-          key: wx-${{ matrix.wx }}-${{ matrix.wx_libs }}
-      - name: Download wxWidgets
-        if: steps.wx.outputs.cache-hit != 'true'
-        run: |
-          base=https://github.com/wxWidgets/wxWidgets/releases/download/v${{ matrix.wx }}
-          for archive in wxWidgets-${{ matrix.wx }}-headers.7z \
-                         wxMSW-${{ matrix.wx }}_${{ matrix.wx_libs }}_Dev.7z; do
-            curl -sSfLO "$base/$archive"
-            7z x -y -owx "$archive" > /dev/null
-          done
-      - name: Download OpenCPN's import library
-        run: >-
-          curl -sSfLO "https://raw.githubusercontent.com/OpenCPN/opencpn-libs/$OPENCPN_LIBS_COMMIT/api-18/${{ matrix.opencpn_lib }}/opencpn.lib"
-      - name: Build
-        run: |
-          wx=$(cygpath -m "$PWD/wx")
-          cmake -S . -B build -A ${{ matrix.cmake_arch }} -DWARNINGS_AS_ERRORS=ON \
-            -DwxWidgets_ROOT_DIR="$wx" \
-            -DwxWidgets_LIB_DIR="$wx/lib/${{ matrix.wx_libs }}_dll" \
-            -DOPENCPN_LIB="$(cygpath -m "$PWD/opencpn.lib")"
-          cmake --build build --config Release --parallel
-      - name: Test
-        run: ctest --test-dir build -C Release --output-on-failure
-      - name: Check plugin exports
-        run: |
-          llvm-readobj --coff-exports build/Release/chart_reload_pi.dll > exports
-          grep -w create_pi exports && grep -w destroy_pi exports
+          path: deps/${{ matrix.target }}
+          key: ${{ matrix.target }}-deps-${{ hashFiles('scripts/build-windows.sh', 'scripts/lib.sh') }}
+      - name: Build, test and check
+        run: scripts/build-windows.sh ${{ matrix.target }}
       - name: Package
         run: >-
-          scripts/package.sh build ${{ matrix.target }} 10 ${{ matrix.arch }}
-          build/Release/chart_reload_pi.dll
+          scripts/package.sh build-${{ matrix.target }} ${{ matrix.target }}
+          10 ${{ matrix.arch }}
+          build-${{ matrix.target }}/Release/chart_reload_pi.dll
       - uses: actions/upload-artifact@v7
         with:
           name: package-${{ matrix.target }}
           path: dist/
+          if-no-files-found: error
 
   # Check every package against the catalog's schema, then gather them into
   # one artifact, chart_reload_pi-packages. (Merging last: an artifact can
   # take a moment to become downloadable after it is uploaded.)
   packages:
-    needs: [lint, macos, debian, flatpak, windows]
+    needs: [lint, core, macos, debian, flatpak, windows]
     runs-on: ubuntu-latest
     permissions:
+      contents: read  # to check out the scripts
       actions: write  # to delete the per-platform artifacts once merged
     steps:
+      - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
         with:
           pattern: package-*
@@ -230,21 +202,7 @@ jobs:
       - name: Check packages
         run: |
           sudo apt-get install -qq -y --no-install-recommends libxml2-utils > /dev/null
-          curl -sSfLo ocpn-plugin.xsd "https://raw.githubusercontent.com/OpenCPN/plugins/$OPENCPN_PLUGINS_COMMIT/ocpn-plugin.xsd"
-          cd dist
-          ls -l
-          count=0
-          for xml in *.xml; do
-            tarball=${xml%.xml}.tar.gz
-            xmllint --noout --schema ../ocpn-plugin.xsd "$xml"
-            tar -xzOf "$tarball" --wildcards '*/metadata.xml' |
-              xmllint --noout --schema ../ocpn-plugin.xsd -
-            sum=$(xmllint --xpath 'normalize-space(//tarball-checksum)' "$xml")
-            echo "$sum  $tarball" | sha256sum -c -
-            count=$((count + 1))
-          done
-          # 1 macOS + 9 Debian + 4 Flatpak + 2 Windows.
-          [[ $count -eq 16 ]] || { echo "expected 16 packages, found $count"; exit 1; }
+          scripts/check-packages.sh dist
       - uses: actions/upload-artifact/merge@v7
         with:
           name: chart_reload_pi-packages
@@ -260,23 +218,8 @@ jobs:
       actions: read  # to download the artifact
       contents: write
     steps:
-      - name: Download packages
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          # The artifact was just made; retry until it is downloadable.
-          for attempt in 1 2 3 4 5 6 7 8 9 10; do
-            gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" \
-              --name chart_reload_pi-packages --dir dist && exit 0
-            echo "attempt $attempt failed; retrying"
-            sleep 6
-          done
-          exit 1
+      - uses: actions/checkout@v7
       - name: Publish release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          # The tag must name the version the packages were built as.
-          ls dist/chart_reload_pi-"${RELEASE_TAG#v}"_*.tar.gz > /dev/null
-          gh release create "$RELEASE_TAG" dist/* --repo "$GITHUB_REPOSITORY" \
-            --prerelease --title "$RELEASE_TAG" --generate-notes
+        run: scripts/release.sh "$RELEASE_TAG" "$GITHUB_RUN_ID" "$GITHUB_REPOSITORY"

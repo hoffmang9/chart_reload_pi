@@ -26,6 +26,8 @@ if [[ $# -lt 5 || $# -gt 6 ]]; then
 fi
 build=$1 target=$2 target_version=$3 arch=$4 library=$5 out=${6:-dist}
 root=$(cd "$(dirname "$0")/.." && pwd)
+# shellcheck source=scripts/lib.sh
+source "$root/scripts/lib.sh"
 repo_url=https://github.com/hoffmang9/chart_reload_pi
 
 version=$(tr -d '[:space:]' < "$build/plugin-version.txt")
@@ -63,11 +65,7 @@ metadata "" > "$stage/$top/metadata.xml"
 # Plain tar options that GNU tar, bsdtar and Git for Windows' tar all take.
 tar -C "$stage" -czf "$out/$name.tar.gz" "$top"
 
-if command -v sha256sum > /dev/null; then
-  checksum=$(sha256sum "$out/$name.tar.gz" | cut -d' ' -f1)
-else
-  checksum=$(shasum -a 256 "$out/$name.tar.gz" | cut -d' ' -f1)
-fi
+checksum=$(sha256 "$out/$name.tar.gz")
 metadata "  <tarball-checksum> $checksum </tarball-checksum>" > "$out/$name.xml"
 echo "$out/$name.tar.gz"
 echo "$out/$name.xml"

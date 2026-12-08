@@ -48,6 +48,13 @@ update and then delete the chart database it works on.
 
 ## Build
 
+Each platform has a script that sets up wxWidgets and then runs
+`scripts/build.sh`, which builds with warnings as errors, runs the tests,
+and checks the plugin with `scripts/check-plugin.sh` (it exports what
+OpenCPN looks for, and on macOS it holds both architectures, loads
+wxWidgets from OpenCPN.app and is signed). Everything the scripts download
+is pinned to a SHA-256.
+
 macOS (arm64 and x86_64, macOS 11 or later):
 
 ```bash
@@ -63,35 +70,35 @@ Linux, with wxWidgets 3.2 development files installed (`libwxgtk3.2-dev` on
 Debian):
 
 ```bash
-cmake -S . -B build && cmake --build build
+scripts/build.sh build
 ```
 
 `scripts/build-debian.sh` does the same in a fresh Debian container, and
 `scripts/build-flatpak.sh 25.08` builds for the Flathub OpenCPN on runtime
 25.08 inside the Flatpak SDK (needs `flatpak`).
 
-Windows, with Visual Studio, OpenCPN's import library `opencpn.lib` from
-[OpenCPN/opencpn-libs](https://github.com/OpenCPN/opencpn-libs), and the
-wxWidgets headers and `_Dev` libraries unpacked in `wx`:
+Windows, in Git Bash with Visual Studio:
 
-| OpenCPN | `-A` | wxWidgets | `wxWidgets_LIB_DIR` | `opencpn.lib` |
-|---|---|---|---|---|
-| 5.14 and earlier (32-bit) | `Win32` | [3.2.9](https://github.com/wxWidgets/wxWidgets/releases/tag/v3.2.9) `vc14x` | `wx/lib/vc14x_dll` | `api-18/msvc-wx32` |
-| 5.15 and later (64-bit) | `x64` | [3.3.4](https://github.com/wxWidgets/wxWidgets/releases/tag/v3.3.4) `vc14x_x64` | `wx/lib/vc14x_x64_dll` | `api-18/msvc-wx33-x64` |
+| OpenCPN | Target | wxWidgets |
+|---|---|---|
+| 5.14 and earlier (32-bit) | `msvc-wx32` | [3.2.9](https://github.com/wxWidgets/wxWidgets/releases/tag/v3.2.9) `vc14x` |
+| 5.15 and later (64-bit) | `msvc-64` | [3.3.4](https://github.com/wxWidgets/wxWidgets/releases/tag/v3.3.4) `vc14x_x64` |
 
 ```bash
-cmake -S . -B build -A Win32 -DwxWidgets_ROOT_DIR=wx -DwxWidgets_LIB_DIR=wx/lib/vc14x_dll -DOPENCPN_LIB=opencpn.lib
+scripts/build-windows.sh msvc-wx32
 ```
 
-```bash
-cmake --build build --config Release
-```
+It downloads wxWidgets and OpenCPN's import library `opencpn.lib` (from
+[OpenCPN/opencpn-libs](https://github.com/OpenCPN/opencpn-libs)) into
+`deps/<target>` and builds `build-<target>/Release/chart_reload_pi.dll`.
 
-Each build also makes `chart_reload_test`, which tests the plugin's logic and
-its side of [the protocol](PROTOCOL.md) without OpenCPN:
+The tests (`chart_reload_test`) cover the plugin's logic and its side of
+[the protocol](PROTOCOL.md). They need neither wxWidgets nor OpenCPN, and
+`scripts/test-core.sh` builds just them, with AddressSanitizer and
+UndefinedBehaviorSanitizer:
 
 ```bash
-ctest --test-dir build --output-on-failure
+scripts/test-core.sh
 ```
 
 ## Platforms
@@ -126,12 +133,15 @@ Pushing a tag `v<version>`, matching the version in `CMakeLists.txt`, makes
 CI publish every package as a GitHub pre-release: for each target a
 `chart_reload_pi-<version>_<target>-<target version>-<arch>.tar.gz` and the
 matching `.xml` catalog metadata, with the tarball's address and checksum
-(`scripts/package.sh` makes them). A pull request against the
+(`scripts/package.sh` makes them, and `scripts/check-packages.sh` checks
+them against the catalog's schema before anything is published; it works on
+a downloaded release too). A tag that does not match the version fails
+within seconds. A pull request against the
 [OpenCPN plugin catalog](https://github.com/OpenCPN/plugins) adds the `.xml`
 files to its `metadata` folder.
 
-Every pull request's CI run also has all the packages in one artifact,
-`chart_reload_pi-packages`, on the run's *Summary* page.
+Every CI run, for pull requests and for `main`, also has all the packages
+in one artifact, `chart_reload_pi-packages`, on the run's *Summary* page.
 
 ## Install
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build and test the plugin for the OpenCPN Flatpak on Flathub, against
+# Build, test and check the plugin for the OpenCPN Flatpak on Flathub, against
 # the OpenCPN that runs on freedesktop runtime RUNTIME:
 #
 #   scripts/build-flatpak.sh 25.08
@@ -46,12 +46,6 @@ echo "OpenCPN $(flatpak info --user "$app" | awk '/Version:/ {print $2}')" \
      "on runtime $(app_runtime)"
 [[ $(app_runtime) == "$runtime" ]]
 
-flatpak run --user --devel --command=bash --filesystem="$PWD" "$app" -c '
-  set -euo pipefail
-  cmake -S . -B build-flatpak -DWARNINGS_AS_ERRORS=ON
-  cmake --build build-flatpak --parallel
-  ctest --test-dir build-flatpak --output-on-failure
-  nm -D --defined-only build-flatpak/libchart_reload_pi.so > build-flatpak/exports
-  grep -w create_pi build-flatpak/exports
-  grep -w destroy_pi build-flatpak/exports
-'
+# The SDK has cmake, the compilers and nm; OpenCPN's /app has its wxWidgets.
+flatpak run --user --devel --filesystem="$PWD" \
+  --command="$PWD/scripts/build.sh" "$app" build-flatpak
