@@ -12,9 +12,12 @@
 #define CHART_RELOAD_LOGIC_H
 
 // The plugin's decisions, kept free of wxWidgets and OpenCPN so they can be
-// tested on their own. Times are milliseconds on any steady scale.
+// tested on their own. Times are milliseconds on a steady clock (the plugin
+// uses std::chrono::steady_clock): wall-clock time can step backwards, for
+// example when GPS or NTP corrects it.
 
 #include <cstdint>
+#include <optional>
 #include <string>
 
 namespace chart_reload {
@@ -40,24 +43,33 @@ enum class Action {
 // Decides when to start chart database updates.
 class Scheduler {
 public:
-  Action Decide(Millis now, bool have_requests, bool settings_open) const;
-  void Queued() { rerun_ = true; }
-  void Started(Millis now) {
-    started_ = now;
-    rerun_ = false;
-  }
+  // What to do now, on every tick. Records the start (kStart) or the queued
+  // requests (kQueue) itself: the caller only carries the action out.
+  Action Next(Millis now, bool have_requests, bool settings_open);
+  // OpenCPN refused the update Next() last said to start. If requests
+  // answered "queued" were waiting for it, try again once the window after
+  // it has passed; requests answered with the refusal have been told.
+  void Refused() { rerun_ = starting_rerun_; }
 
 private:
-  Millis started_ = 0;  // last update started, 0 if none
-  bool rerun_ = false;  // queued requests need another update
+  std::optional<Millis> started_;  // when the last update started
+  bool rerun_ = false;             // queued requests need another update
+  bool starting_rerun_ = false;    // the last start was such an update
 };
 
 // What the frame timer is doing, judged by position fixes.
 enum class TimerState {
   kNotWatching,   // no update in the last kWatchMs
   kRunning,       // fixes are arriving, or a restart is too recent to judge
-  kRunningAgain,  // fixes arrived after restarts; see recovered_after()
+  kRunningAgain,  // fixes arrived after restarts
   kStopped,       // no fix for kStoppedMs: restart the timer
+};
+
+struct TimerCheck {
+  TimerState state;
+  // kStopped: restarts so far (0 the first time). kRunningAgain: how many
+  // restarts it took. Otherwise 0.
+  int restarts = 0;
 };
 
 // Watches OpenCPN's 1 Hz frame timer after an update (see
@@ -65,7 +77,7 @@ enum class TimerState {
 class FrameTimerWatch {
 public:
   void UpdateStarted(Millis now) {
-    watch_until_ = now + kWatchMs;
+    update_started_ = now;
     restarts_ = 0;
   }
   // A position fix from the frame timer, not from a restart.
@@ -74,27 +86,31 @@ public:
     last_restart_ = now;
     ++restarts_;
   }
-  // Restarts since the update, or since the timer was last seen running.
-  int restarts() const { return restarts_; }
-  // After kRunningAgain: how many restarts it took.
-  int recovered_after() const { return recovered_after_; }
-  TimerState Check(Millis now);
+  // What the timer is doing now, on every tick. Starts counting restarts
+  // over once the timer runs again.
+  TimerCheck Next(Millis now);
 
 private:
-  Millis watch_until_ = 0;
+  // Signs of life: the timer counts as stopped kStoppedMs after the last.
+  // Watching lasts kWatchMs from the update.
+  std::optional<Millis> update_started_;
   Millis last_fix_ = 0;
   Millis last_restart_ = 0;
-  int restarts_ = 0;
-  int recovered_after_ = 0;
+  int restarts_ = 0;  // since the update, or since the timer last ran again
 };
 
-// The OpenCPN version from the body of the "OpenCPN Config" plugin message.
-// Leaves `major` and `minor` alone if they are missing.
-void ParseOpenCpnVersion(const std::string& config, int* major, int* minor);
+struct OpenCpnVersion {
+  int major;
+  int minor;
+};
+
+// The OpenCPN version from the body of the "OpenCPN Config" plugin message,
+// if it has one.
+std::optional<OpenCpnVersion> ParseOpenCpnVersion(const std::string& config);
 
 // Whether RestartFrameTimer() is known to be right for this OpenCPN: the
 // frame timer's ID and handler are the same in 5.8 through 5.14.
-bool CanRestartFrameTimer(int major, int minor);
+bool CanRestartFrameTimer(const OpenCpnVersion& version);
 
 }  // namespace chart_reload
 

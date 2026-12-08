@@ -1,24 +1,36 @@
 #!/usr/bin/env bash
-# Build the plugin for macOS (arm64 and x86_64) in build/.
+# Build, test and check the plugin for macOS (arm64 and x86_64) in
+# build-macos/:
 #
 #   scripts/build-macos.sh [extra cmake options]
 #
 # Downloads OpenCPN's macOS dependency bundle (the wxWidgets OpenCPN.app is
-# built with) into build/deps the first time.
+# built with) into deps/macos the first time, and again when the pin below
+# changes. Leaves the plugin in build-macos/libchart_reload_pi.dylib.
 set -euo pipefail
 
-deps_url=https://dl.cloudsmith.io/public/nohal/opencpn-dependencies/raw/files/macos_deps_universal-opencpn.tar.xz
 root=$(cd "$(dirname "$0")/.." && pwd)
-deps=$root/build/deps
+# shellcheck source=scripts/lib.sh
+source "$root/scripts/lib.sh"
 
-if [[ ! -f $deps/include/wx-3.2/wx/wx.h ]]; then
-  mkdir -p "$deps"
-  curl -sSfL "$deps_url" | tar -C "$deps" -xJf -
+# The bundle OpenCPN's own macOS build downloads. Cloudsmith keeps no
+# versioned copy of the current one, so the checksum is the pin: if the
+# bundle changes upstream, this stops until the new one is pinned on purpose.
+deps_url=https://dl.cloudsmith.io/public/nohal/opencpn-dependencies/raw/files/macos_deps_universal-opencpn.tar.xz
+deps_sha256=1a9422ee632effb0a47eb5fbaaf2effaf0c26b321a8155f824453fbafb058dc6
+deps=$root/deps/macos
+
+if [[ $(cat "$deps/pins" 2> /dev/null) != "$deps_sha256" ]]; then
+  rm -rf "$deps"
+  mkdir -p "$deps/download"
+  fetch "$deps_url" "$deps_sha256" "$deps/download/deps.tar.xz"
+  tar -C "$deps" -xJf "$deps/download/deps.tar.xz"
+  rm -r "$deps/download"
+  echo "$deps_sha256" > "$deps/pins"
 fi
 
-cmake -S "$root" -B "$root/build" \
+"$root/scripts/build.sh" "$root/build-macos" \
   -DWX_PREFIX="$deps" \
   -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64" \
   -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0 \
   "$@"
-cmake --build "$root/build" --parallel

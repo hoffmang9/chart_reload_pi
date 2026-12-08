@@ -28,8 +28,10 @@ bool WriteAtomically(const fs::path& path, const std::string& text) {
   }
   std::error_code error;
   fs::rename(tmp, path, error);
-  if (error) fs::remove(tmp, error);
-  return !error;
+  if (!error) return true;
+  std::error_code ignored;  // keep `error`: the rename failed
+  fs::remove(tmp, ignored);
+  return false;
 }
 
 bool RequestFolder::Create() const {

@@ -40,8 +40,11 @@ public:
 
   // Requests waiting for an answer, oldest name first.
   std::vector<fs::path> Pending() const;
-  // Write `result` for each request, then delete the request. False if a
-  // result could not be written.
+  // Write `result` for each request, then delete the request, even when its
+  // result could not be written: a request left behind would start another
+  // update. A request that is gone without a result tells the client that
+  // no answer is coming (PROTOCOL.md). False if a result could not be
+  // written.
   bool Answer(const std::vector<fs::path>& requests,
               const std::string& result) const;
 
