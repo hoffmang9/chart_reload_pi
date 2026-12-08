@@ -16,6 +16,7 @@
 
 #include <cstdint>  // ocpn_plugin.h uses uint8_t without including it
 #include <memory>
+#include <optional>
 
 #include "ocpn_plugin.h"
 #include "reload_logic.h"
@@ -53,9 +54,10 @@ public:
 private:
   void OnTick(wxTimerEvent& event);
   void HandleRequests(chart_reload::Millis now);
-  void StartUpdate(chart_reload::Millis now);
+  // Starts an update; false if OpenCPN refused.
+  bool StartUpdate(chart_reload::Millis now);
   void WatchFrameTimer(chart_reload::Millis now);
-  void RestartFrameTimer();
+  void RestartFrameTimer(bool log);
 
   std::unique_ptr<chart_reload::RequestFolder> m_folder;
   wxTimer m_tick;
@@ -65,8 +67,8 @@ private:
   chart_reload::FrameTimerWatch m_watch;
   chart_reload::Millis m_last_cleanup = 0;
 
-  int m_ocpn_major = 0;  // OpenCPN version, from the "OpenCPN Config" message
-  int m_ocpn_minor = 0;
+  // From the "OpenCPN Config" message.
+  std::optional<chart_reload::OpenCpnVersion> m_ocpn_version;
 
   bool m_restarting = false;         // inside RestartFrameTimer()
   int m_fixes_while_restarting = 0;  // fixes sent during RestartFrameTimer()

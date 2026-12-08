@@ -15,53 +15,61 @@
 
 namespace chart_reload {
 
-Action Scheduler::Decide(Millis now, bool have_requests,
-                         bool settings_open) const {
-  bool rerun_due = rerun_ && now - started_ >= kRerunWindowMs;
+Action Scheduler::Next(Millis now, bool have_requests, bool settings_open) {
+  bool recent = started_ && now - *started_ < kRerunWindowMs;
+  bool rerun_due = rerun_ && !recent;
   if (!have_requests && !rerun_due) return Action::kNothing;
   // The update would conflict with the settings dialog, which has its own
   // copy of the chart folders.
   if (settings_open) return Action::kWaitForSettings;
-  if (started_ != 0 && now - started_ < kRerunWindowMs) {
-    return have_requests ? Action::kQueue : Action::kNothing;
+  if (recent) {
+    if (!have_requests) return Action::kNothing;
+    rerun_ = true;
+    return Action::kQueue;
   }
+  started_ = now;
+  rerun_ = false;
   return Action::kStart;
 }
 
-TimerState FrameTimerWatch::Check(Millis now) {
-  if (watch_until_ == 0 || now > watch_until_) return TimerState::kNotWatching;
+TimerCheck FrameTimerWatch::Next(Millis now) {
+  if (!watch_until_ || now > *watch_until_) return {TimerState::kNotWatching};
   // Each restart starts OpenCPN's timer over, so give it time to fire before
   // judging it again. Restarting on every tick would keep resetting a timer
   // that is about to fire, and it never would.
-  Millis last_sign = std::max(last_fix_, last_restart_);
-  if (now - last_sign >= kStoppedMs) return TimerState::kStopped;
+  Millis last_sign = std::max({update_started_, last_fix_, last_restart_});
+  if (now - last_sign >= kStoppedMs) return {TimerState::kStopped, restarts_};
   if (restarts_ > 0 && last_fix_ > last_restart_) {
-    recovered_after_ = restarts_;
+    int took = restarts_;
     restarts_ = 0;
-    return TimerState::kRunningAgain;
+    return {TimerState::kRunningAgain, took};
   }
-  return TimerState::kRunning;
+  return {TimerState::kRunning};
 }
 
 namespace {
 
-void ParseField(const std::string& config, const char* name, int* value) {
-  std::regex pattern(std::string("\"") + name + "\"\\s*:\\s*([0-9]+)");
+// At most four digits, so std::stoi cannot throw; a longer number is no
+// version.
+std::optional<int> ParseField(const std::string& config, const char* name) {
+  std::regex pattern(std::string("\"") + name +
+                     "\"\\s*:\\s*([0-9]{1,4})(?![0-9])");
   std::smatch match;
-  if (std::regex_search(config, match, pattern)) {
-    *value = std::stoi(match[1].str());
-  }
+  if (!std::regex_search(config, match, pattern)) return std::nullopt;
+  return std::stoi(match[1].str());
 }
 
 }  // namespace
 
-void ParseOpenCpnVersion(const std::string& config, int* major, int* minor) {
-  ParseField(config, "OpenCPN Version Major", major);
-  ParseField(config, "OpenCPN Version Minor", minor);
+std::optional<OpenCpnVersion> ParseOpenCpnVersion(const std::string& config) {
+  std::optional<int> major = ParseField(config, "OpenCPN Version Major");
+  std::optional<int> minor = ParseField(config, "OpenCPN Version Minor");
+  if (!major || !minor) return std::nullopt;
+  return OpenCpnVersion{*major, *minor};
 }
 
-bool CanRestartFrameTimer(int major, int minor) {
-  return major == 5 && minor >= 8 && minor <= 14;
+bool CanRestartFrameTimer(const OpenCpnVersion& version) {
+  return version.major == 5 && version.minor >= 8 && version.minor <= 14;
 }
 
 }  // namespace chart_reload

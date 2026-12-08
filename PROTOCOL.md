@@ -64,13 +64,19 @@ result is `key=value` lines; `status` is always present:
 |---|---|
 | `started` | OpenCPN started updating its chart database. The update runs in the background; charts appear when it finishes. |
 | `queued` | An update started in the last few minutes may not have seen these changes, so another one will start when that window has passed. |
-| `failed` | OpenCPN refused the update. `message` says why. |
+| `failed` | OpenCPN refused the update. `message` says why. (OpenCPN 5.14 never refuses.) |
 
 A request stays in place, unanswered, while the update cannot start, for
 example while the OpenCPN settings dialog is open. It is answered when the
 update starts. A client that stops waiting may leave the request there: it
 still causes an update later. The client deletes the result after reading it;
 the plugin deletes results older than a day.
+
+If the plugin cannot write a result (a full disk, say), it deletes the
+request all the same, since a request left in place would start another
+update, and logs why in OpenCPN's log. Because a result is always in place
+before its request is deleted, a request that is gone with no result means
+no answer is coming: treat it as failed rather than wait.
 
 ## Example
 
@@ -79,6 +85,11 @@ dir=~/Library/Preferences/opencpn/chart_reload
 id=$(date +%s)-$$
 echo "from=my-script" > "$dir/requests/$id.request.tmp"
 mv "$dir/requests/$id.request.tmp" "$dir/requests/$id.request"
-while [ ! -e "$dir/requests/$id.result" ]; do sleep 1; done
-cat "$dir/requests/$id.result" && rm "$dir/requests/$id.result"
+while [ ! -e "$dir/requests/$id.result" ] && [ -e "$dir/requests/$id.request" ]
+do sleep 1; done
+if [ -e "$dir/requests/$id.result" ]; then
+  cat "$dir/requests/$id.result" && rm "$dir/requests/$id.result"
+else
+  echo "status=failed (the plugin could not answer; see opencpn.log)"
+fi
 ```

@@ -17,6 +17,7 @@
 #include <cstdio>
 #include <fstream>
 #include <iterator>
+#include <optional>
 #include <random>
 #include <string>
 #include <vector>
@@ -79,31 +80,35 @@ private:
 
 void SchedulerStartsAndQueues() {
   Scheduler scheduler;
-  CHECK(scheduler.Decide(1000, false, false) == Action::kNothing);
-  CHECK(scheduler.Decide(1000, true, true) == Action::kWaitForSettings);
-  CHECK(scheduler.Decide(1000, true, false) == Action::kStart);
-  scheduler.Started(1000);
+  CHECK(scheduler.Next(1000, false, false) == Action::kNothing);
+  // Waiting for the settings dialog records nothing.
+  CHECK(scheduler.Next(1000, true, true) == Action::kWaitForSettings);
+  CHECK(scheduler.Next(1000, true, false) == Action::kStart);
 
   // Within the window: queue, then rerun once the window has passed, even
   // with no new requests.
   Millis later = 1000 + kRerunWindowMs - 1;
-  CHECK(scheduler.Decide(later, false, false) == Action::kNothing);
-  CHECK(scheduler.Decide(later, true, false) == Action::kQueue);
-  scheduler.Queued();
-  CHECK(scheduler.Decide(later, false, false) == Action::kNothing);
+  CHECK(scheduler.Next(later, false, false) == Action::kNothing);
+  CHECK(scheduler.Next(later, true, false) == Action::kQueue);
+  CHECK(scheduler.Next(later, false, false) == Action::kNothing);
   Millis due = 1000 + kRerunWindowMs;
-  CHECK(scheduler.Decide(due, false, true) == Action::kWaitForSettings);
-  CHECK(scheduler.Decide(due, false, false) == Action::kStart);
-  scheduler.Started(due);
-  CHECK(scheduler.Decide(due + kRerunWindowMs, false, false) ==
-        Action::kNothing);
+  CHECK(scheduler.Next(due, false, true) == Action::kWaitForSettings);
+  CHECK(scheduler.Next(due, false, false) == Action::kStart);
+  CHECK(scheduler.Next(due + kRerunWindowMs, false, false) == Action::kNothing);
+}
+
+void SchedulerStartsAtTimeZero() {
+  // A steady clock may start near zero.
+  Scheduler scheduler;
+  CHECK(scheduler.Next(0, true, false) == Action::kStart);
+  CHECK(scheduler.Next(1, true, false) == Action::kQueue);
 }
 
 void WatchIgnoresTheTimerWithoutAnUpdate() {
   FrameTimerWatch watch;
-  CHECK(watch.Check(100000) == TimerState::kNotWatching);
+  CHECK(watch.Next(100000).state == TimerState::kNotWatching);
   watch.UpdateStarted(0);
-  CHECK(watch.Check(kWatchMs + 1) == TimerState::kNotWatching);
+  CHECK(watch.Next(kWatchMs + 1).state == TimerState::kNotWatching);
 }
 
 void WatchRestartsAStoppedTimerUntilItRuns() {
@@ -111,49 +116,62 @@ void WatchRestartsAStoppedTimerUntilItRuns() {
   watch.Fix(9000);
   watch.UpdateStarted(10000);
   watch.Fix(10500);  // the last fix before the timers stop
-  CHECK(watch.Check(11000) == TimerState::kRunning);
-  CHECK(watch.Check(13499) == TimerState::kRunning);
-  CHECK(watch.Check(13500) == TimerState::kStopped);
+  CHECK(watch.Next(11000).state == TimerState::kRunning);
+  CHECK(watch.Next(13499).state == TimerState::kRunning);
+  TimerCheck check = watch.Next(13500);
+  CHECK(check.state == TimerState::kStopped);
+  CHECK(check.restarts == 0);
   watch.Restarted(13500);
 
   // Too soon after a restart to tell: OpenCPN's timer needs a full second
   // to fire, and restarting it each tick would reset it forever.
-  CHECK(watch.Check(14500) == TimerState::kRunning);
-  CHECK(watch.Check(16499) == TimerState::kRunning);
+  CHECK(watch.Next(14500).state == TimerState::kRunning);
+  CHECK(watch.Next(16499).state == TimerState::kRunning);
   // No fix: restart again.
-  CHECK(watch.Check(16500) == TimerState::kStopped);
+  check = watch.Next(16500);
+  CHECK(check.state == TimerState::kStopped);
+  CHECK(check.restarts == 1);
   watch.Restarted(16500);
-  CHECK(watch.restarts() == 2);
 
   watch.Fix(17501);
-  CHECK(watch.Check(18000) == TimerState::kRunningAgain);
-  CHECK(watch.recovered_after() == 2);
-  CHECK(watch.restarts() == 0);
+  check = watch.Next(18000);
+  CHECK(check.state == TimerState::kRunningAgain);
+  CHECK(check.restarts == 2);
   watch.Fix(18501);
-  CHECK(watch.Check(19000) == TimerState::kRunning);
+  CHECK(watch.Next(19000).state == TimerState::kRunning);
+
+  // Stopped again later: counting starts over.
+  check = watch.Next(21501);
+  CHECK(check.state == TimerState::kStopped);
+  CHECK(check.restarts == 0);
+}
+
+void WatchCountsFromTheUpdateWithoutFixes() {
+  // No fix has ever arrived: the timer is judged from the update's start.
+  FrameTimerWatch watch;
+  watch.UpdateStarted(100000);
+  CHECK(watch.Next(102999).state == TimerState::kRunning);
+  CHECK(watch.Next(103000).state == TimerState::kStopped);
 }
 
 void ParsesTheOpenCpnVersion() {
-  int major = 0;
-  int minor = 0;
-  ParseOpenCpnVersion(
+  std::optional<OpenCpnVersion> version = ParseOpenCpnVersion(
       "{\n  \"OpenCPN Version Major\" : 5,\n  \"OpenCPN Version Minor\" : "
-      "14,\n  \"OpenCPN Version Patch\" : 2\n}",
-      &major, &minor);
-  CHECK(major == 5);
-  CHECK(minor == 14);
-  ParseOpenCpnVersion("{}", &major, &minor);
-  CHECK(major == 5);
-  CHECK(minor == 14);
+      "14,\n  \"OpenCPN Version Patch\" : 2\n}");
+  CHECK(version && version->major == 5 && version->minor == 14);
+  CHECK(!ParseOpenCpnVersion("{}"));
+  CHECK(!ParseOpenCpnVersion("{\"OpenCPN Version Major\": 5}"));
+  CHECK(
+      !ParseOpenCpnVersion("{\"OpenCPN Version Major\": 99999999999999999999, "
+                           "\"OpenCPN Version Minor\": 1}"));
 }
 
 void KnowsWhichVersionsItCanFix() {
-  CHECK(!CanRestartFrameTimer(0, 0));  // no "OpenCPN Config" message yet
-  CHECK(!CanRestartFrameTimer(5, 7));
-  CHECK(CanRestartFrameTimer(5, 8));
-  CHECK(CanRestartFrameTimer(5, 14));
-  CHECK(!CanRestartFrameTimer(5, 15));
-  CHECK(!CanRestartFrameTimer(6, 0));
+  CHECK(!CanRestartFrameTimer({5, 7}));
+  CHECK(CanRestartFrameTimer({5, 8}));
+  CHECK(CanRestartFrameTimer({5, 14}));
+  CHECK(!CanRestartFrameTimer({5, 15}));
+  CHECK(!CanRestartFrameTimer({6, 0}));
 }
 
 void AliveFileFollowsTheProtocol() {
@@ -197,6 +215,20 @@ void RequestsAreAnsweredAndRemoved() {
   CHECK(folder.Pending().empty());
 }
 
+void UnanswerableRequestsAreRemoved() {
+  // The result cannot be written (here a folder is in its way): the request
+  // goes anyway, and Answer() says so.
+  TempDir temp;
+  RequestFolder folder(temp.path() / "chart_reload");
+  CHECK(folder.Create());
+  fs::path requests = folder.requests_dir();
+  Write(requests / "5-7.request", "from=test\n");
+  fs::create_directories(requests / "5-7.result" / "in-the-way");
+  CHECK(!folder.Answer(folder.Pending(), "status=started\n"));
+  CHECK(Names(requests) == std::vector<std::string>{"5-7.result"});
+  CHECK(folder.Pending().empty());
+}
+
 void OldResultsAreRemoved() {
   TempDir temp;
   RequestFolder folder(temp.path() / "chart_reload");
@@ -227,12 +259,15 @@ void WritesAtomically() {
 
 int main() {
   SchedulerStartsAndQueues();
+  SchedulerStartsAtTimeZero();
   WatchIgnoresTheTimerWithoutAnUpdate();
   WatchRestartsAStoppedTimerUntilItRuns();
+  WatchCountsFromTheUpdateWithoutFixes();
   ParsesTheOpenCpnVersion();
   KnowsWhichVersionsItCanFix();
   AliveFileFollowsTheProtocol();
   RequestsAreAnsweredAndRemoved();
+  UnanswerableRequestsAreRemoved();
   OldResultsAreRemoved();
   WritesAtomically();
   if (failures) {
